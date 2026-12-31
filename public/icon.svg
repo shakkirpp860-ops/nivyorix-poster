@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E11D48" />
+      <stop offset="55%" stop-color="#F43F5E" />
+      <stop offset="100%" stop-color="#FB923C" />
+    </linearGradient>
+    <linearGradient id="card" x1="140" y1="120" x2="372" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#FFF1F2" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect x="132" y="102" width="248" height="308" rx="34" fill="url(#card)" />
+  <rect x="166" y="140" width="180" height="142" rx="20" fill="#0F172A" />
+  <circle cx="222" cy="196" r="24" fill="#FB923C" />
+  <path d="M166 266L222 214L266 250L302 218L346 262V264C346 273.941 337.941 282 328 282H184C174.059 282 166 273.941 166 264V266Z" fill="#F43F5E" />
+  <rect x="166" y="308" width="132" height="22" rx="11" fill="#0F172A" />
+  <rect x="166" y="346" width="180" height="14" rx="7" fill="#CBD5E1" />
+  <rect x="166" y="372" width="96" height="14" rx="7" fill="#E11D48" />
+  <path d="M378 86L388 118L420 128L388 138L378 170L368 138L336 128L368 118L378 86Z" fill="#FDE68A" />
+</svg>

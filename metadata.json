@@ -1,0 +1,6 @@
+{
+  "name": "AI Poster Studio",
+  "description": "Create studio-quality social media posters and captions in under 30 seconds in English, Arabic, and Malayalam.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
