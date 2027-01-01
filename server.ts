@@ -288,7 +288,21 @@ const LANG_LABEL: Record<string, string> = {
   en: 'English',
   ar: 'Arabic (natural Gulf/Modern Standard Arabic suitable for retail promotions, proper Arabic script)',
   ml: 'Malayalam (natural Kerala retail marketing Malayalam, proper Malayalam script)',
+  hi: 'Hindi (natural conversational Indian retail marketing Hindi, proper Devanagari script)',
+  ta: 'Tamil (natural retail marketing Tamil, proper Tamil script)',
+  ur: 'Urdu (natural polite promotional Urdu, proper Nastaliq/Arabic Urdu script)',
+  kn: 'Kannada (natural retail marketing Kannada, proper Kannada script)',
+  te: 'Telugu (natural retail marketing Telugu, proper Telugu script)',
+  fr: 'French (natural modern retail marketing French with proper accents)',
+  es: 'Spanish (natural energetic retail marketing Spanish with proper accents)',
 };
+
+const VALID_LANG_CODES = Object.keys(LANG_LABEL);
+
+function normalizeLang(raw: unknown): string {
+  const code = cleanText(raw, 5).toLowerCase();
+  return VALID_LANG_CODES.includes(code) ? code : 'en';
+}
 
 const app = express();
 app.disable('x-powered-by');
@@ -306,8 +320,7 @@ app.get('/api/daily-ideas', async (req: Request, res: Response) => {
   const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw)
     ? dateRaw
     : new Date().toISOString().slice(0, 10);
-  const langRaw = cleanText(req.query.lang, 5);
-  const lang = langRaw === 'ar' || langRaw === 'ml' ? langRaw : 'en';
+  const lang = normalizeLang(req.query.lang);
   const forceRefresh = req.query.refresh === 'true';
 
   const cacheKey = `${dateStr}:${lang}`;
@@ -406,8 +419,7 @@ app.get('/api/youtube-trends', async (req: Request, res: Response) => {
   const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw)
     ? dateRaw
     : new Date().toISOString().slice(0, 10);
-  const langRaw = cleanText(req.query.lang, 5);
-  const lang = langRaw === 'ar' || langRaw === 'ml' ? langRaw : 'en';
+  const lang = normalizeLang(req.query.lang);
   const forceRefresh = req.query.refresh === 'true';
 
   const cacheKey = `${dateStr}:${lang}`;
@@ -522,8 +534,9 @@ app.post('/api/generate', async (req: Request, res: Response) => {
   const offerText = cleanText(body.offerText, 240);
   const shopName = cleanText(body.shopName, 80);
   const phone = cleanText(body.phone, 40);
-  const langRaw = cleanText(body.language, 5);
-  const language: 'en' | 'ar' | 'ml' = langRaw === 'ar' || langRaw === 'ml' ? langRaw : 'en';
+  const location = cleanText(body.location, 80);
+  const brandColor = isHexColor(body.brandColor) ? body.brandColor : '';
+  const language = normalizeLang(body.language);
   const mode = cleanText(body.mode, 20) || 'create'; // 'create' | 'redesign' | 'surprise'
   const formatRaw = cleanText(body.format, 12);
   const format: 'post' | 'story' | 'youtube' =
@@ -564,6 +577,10 @@ app.post('/api/generate', async (req: Request, res: Response) => {
         `Offer / Product: "${effectiveOffer}"`,
         shopName ? `Shop Name: "${shopName}"` : 'Shop Name: (not specified)',
         phone ? `Phone/WhatsApp: "${phone}"` : 'Phone/WhatsApp: (not specified)',
+        location ? `Shop Location: "${location}"` : '',
+        brandColor
+          ? `Preferred Brand Accent Color: "${brandColor}" — use this exact hex as palette.accent (or very closely harmonious) and ensure high-contrast accentText.`
+          : '',
         `Has uploaded product photo: ${hasPhoto ? 'YES' : 'NO (design will use bold typographic & decorative hero card)'}`,
         `Target Format: ${format === 'youtube' ? 'YouTube Thumbnail (1280x720, 16:9 high-CTR bold headline, ultra-punchy 2-4 words)' : format === 'story' ? 'Instagram Story (1080x1920)' : 'Instagram Post (1080x1080)'}`,
         styleHint ? `Requested Trending Style Direction: "${styleHint}"` : '',
@@ -700,6 +717,8 @@ app.post('/api/generate', async (req: Request, res: Response) => {
       offerInput: effectiveOffer,
       shopName,
       phone,
+      location,
+      brandColor: brandColor || undefined,
       design: {
         themeName: cleanText(rawDesign.themeName, 60) || 'Studio Signature',
         layoutStyle: pickOne(VALID_LAYOUTS, rawDesign.layoutStyle, seed),
@@ -715,7 +734,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
           bgEnd: isHexColor(rawPalette.bgEnd) ? rawPalette.bgEnd : '#020617',
           primaryText: isHexColor(rawPalette.primaryText) ? rawPalette.primaryText : '#FFFFFF',
           secondaryText: isHexColor(rawPalette.secondaryText) ? rawPalette.secondaryText : '#CBD5E1',
-          accent: isHexColor(rawPalette.accent) ? rawPalette.accent : '#E11D48',
+          accent: brandColor || (isHexColor(rawPalette.accent) ? rawPalette.accent : '#E11D48'),
           accentText: isHexColor(rawPalette.accentText) ? rawPalette.accentText : '#FFFFFF',
           surfaceTint: isHexColor(rawPalette.surfaceTint) ? rawPalette.surfaceTint : '#1E293B',
           borderColor: isHexColor(rawPalette.borderColor) ? rawPalette.borderColor : '#334155',
@@ -761,8 +780,8 @@ app.post('/api/youtube-seo', async (req: Request, res: Response) => {
   const headline = cleanText(body.headline, 100);
   const shopName = cleanText(body.shopName, 80);
   const phone = cleanText(body.phone, 40);
-  const langRaw = cleanText(body.language, 5);
-  const language: 'en' | 'ar' | 'ml' = langRaw === 'ar' || langRaw === 'ml' ? langRaw : 'en';
+  const location = cleanText(body.location, 80);
+  const language = normalizeLang(body.language);
 
   const topic = offerText || headline;
   if (topic.length < 2) {
@@ -781,6 +800,7 @@ app.post('/api/youtube-seo', async (req: Request, res: Response) => {
         headline ? `Thumbnail Headline: "${headline}"` : '',
         shopName ? `Shop / Channel Name: "${shopName}"` : '',
         phone ? `Contact / WhatsApp: "${phone}"` : '',
+        location ? `Location: "${location}"` : '',
         `Target Language for ALL output fields: ${LANG_LABEL[language]}`,
         'Return an SEO-friendly YouTube Video Title (50-70 characters, punchy and clickable), an engaging Description (2-3 short paragraphs with CTA and contact details if given), and 8-12 trending #hashtags.',
       ]
@@ -822,6 +842,76 @@ app.post('/api/youtube-seo', async (req: Request, res: Response) => {
         hashtags,
       },
     });
+  } catch (err) {
+    const info = extractGeminiError(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+// AI Offer Copy Enhancer — polish rough notes into high-converting promotional copy
+app.post('/api/polish-offer', async (req: Request, res: Response) => {
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as Record<string, unknown>;
+  const offerText = cleanText(body.offerText, 240);
+  const shopName = cleanText(body.shopName, 80);
+  const location = cleanText(body.location, 80);
+  const language = normalizeLang(body.language);
+
+  if (offerText.length < 2) {
+    res.status(400).json({ error: 'Type a few rough notes about your offer first.' });
+    return;
+  }
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      store: false,
+      system_instruction:
+        'You are a top retail conversion copywriter. Turn rough, messy shop notes into crisp, high-converting promotional offer text ready for a social media poster. Never invent fake prices, discounts, or dates not implied by the user.',
+      input: [
+        `Rough notes: "${offerText}"`,
+        shopName ? `Shop Name: "${shopName}"` : '',
+        location ? `Location: "${location}"` : '',
+        `Target Language: ${LANG_LABEL[language]}`,
+        'Return polished (1 punchy, ready-to-use promotional offer sentence of 6-16 words) and alternatives (array of 2 distinct catchy alternative versions of 6-16 words each). Keep everything in the target language.',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            polished: { type: 'string' },
+            alternatives: {
+              type: 'array',
+              items: { type: 'string' },
+            },
+          },
+          required: ['polished', 'alternatives'],
+        },
+      },
+    });
+
+    const parsed = parseJsonSafe(interaction.output_text);
+    const polished = cleanText(parsed?.polished, 200);
+    const alternatives = (Array.isArray(parsed?.alternatives) ? parsed.alternatives : [])
+      .map((s) => cleanText(s, 200))
+      .filter(Boolean)
+      .slice(0, 2);
+
+    if (!polished) {
+      throw new Error('Could not polish offer text. Please try again.');
+    }
+
+    res.json({ polished, alternatives });
   } catch (err) {
     const info = extractGeminiError(err);
     res.status(info.status).json({ error: info.message });

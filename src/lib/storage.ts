@@ -11,6 +11,9 @@ const KEYS = {
 export interface ShopProfile {
   shopName: string;
   phone: string;
+  location: string;
+  brandColor: string;
+  useBrandColor: boolean;
   logoDataUrl: string | null;
 }
 
@@ -147,15 +150,37 @@ export function saveStoredLicense(info: LicenseInfo | null): void {
 export function loadShopProfile(): ShopProfile {
   try {
     const raw = localStorage.getItem(KEYS.shopProfile);
-    if (!raw) return { shopName: '', phone: '', logoDataUrl: null };
+    if (!raw) {
+      return {
+        shopName: '',
+        phone: '',
+        location: '',
+        brandColor: '#E11D48',
+        useBrandColor: false,
+        logoDataUrl: null,
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<ShopProfile>;
     return {
       shopName: typeof parsed.shopName === 'string' ? parsed.shopName : '',
       phone: typeof parsed.phone === 'string' ? parsed.phone : '',
+      location: typeof parsed.location === 'string' ? parsed.location : '',
+      brandColor:
+        typeof parsed.brandColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.brandColor)
+          ? parsed.brandColor
+          : '#E11D48',
+      useBrandColor: Boolean(parsed.useBrandColor),
       logoDataUrl: typeof parsed.logoDataUrl === 'string' ? parsed.logoDataUrl : null,
     };
   } catch {
-    return { shopName: '', phone: '', logoDataUrl: null };
+    return {
+      shopName: '',
+      phone: '',
+      location: '',
+      brandColor: '#E11D48',
+      useBrandColor: false,
+      logoDataUrl: null,
+    };
   }
 }
 
@@ -167,10 +192,12 @@ export function saveShopProfile(profile: ShopProfile): void {
   }
 }
 
+const VALID_LANGS: Language[] = ['en', 'ar', 'ml', 'hi', 'ta', 'ur', 'kn', 'te', 'fr', 'es'];
+
 export function loadLanguage(): Language {
   try {
-    const raw = localStorage.getItem(KEYS.language);
-    if (raw === 'ar' || raw === 'ml' || raw === 'en') return raw;
+    const raw = localStorage.getItem(KEYS.language) as Language | null;
+    if (raw && VALID_LANGS.includes(raw)) return raw;
     return 'en';
   } catch {
     return 'en';

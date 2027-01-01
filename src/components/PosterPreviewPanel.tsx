@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   Image as ImageIcon,
   MessageCircle,
   RefreshCw,
@@ -38,11 +39,21 @@ export function PosterPreviewPanel({
   t,
 }: PosterPreviewPanelProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [captionTab, setCaptionTab] = useState<'instagram' | 'whatsapp' | 'tiktok'>('instagram');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [generatingSeo, setGeneratingSeo] = useState(false);
   const [seoError, setSeoError] = useState<string | null>(null);
+  const [whatsappToast, setWhatsappToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!poster || !canvasRef.current) return;
@@ -54,6 +65,39 @@ export function PosterPreviewPanel({
       isPro,
     });
   }, [poster, format, photoUrl, logoUrl, isPro]);
+
+  const showWhatsappToast = (msg: string) => {
+    setWhatsappToast(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setWhatsappToast(null);
+      toastTimerRef.current = null;
+    }, 4500);
+  };
+
+  const triggerBlobDownload = (blob: Blob, targetFormat: PosterFormat, themeName: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const slug =
+      themeName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .slice(0, 24) || 'poster';
+    const dims =
+      targetFormat === 'youtube'
+        ? '1280x720'
+        : targetFormat === 'story'
+        ? '1080x1920'
+        : '1080x1080';
+    a.href = url;
+    a.download = `ai-poster-studio-${slug}-${dims}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   const handleDownload = async (targetFormat: PosterFormat) => {
     if (!poster) return;
@@ -67,25 +111,7 @@ export function PosterPreviewPanel({
         isPro,
       });
       if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const slug =
-        poster.design.themeName
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .slice(0, 24) || 'poster';
-      const dims =
-        targetFormat === 'youtube'
-          ? '1280x720'
-          : targetFormat === 'story'
-          ? '1080x1920'
-          : '1080x1080';
-      a.href = url;
-      a.download = `ai-poster-studio-${slug}-${dims}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      triggerBlobDownload(blob, targetFormat, poster.design.themeName);
     } finally {
       setDownloading(null);
     }
@@ -95,10 +121,27 @@ export function PosterPreviewPanel({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
-      setTimeout(() => setCopiedKey(null), 1800);
+      setTimeout(() => setCopiedKey(null), 2000);
     } catch {
       // ignore
     }
+  };
+
+  const handleCopyAndOpenYouTubeStudio = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey('yt-studio');
+      setTimeout(() => setCopiedKey(null), 2600);
+    } catch {
+      // Continue opening YouTube Studio even if clipboard permission is blocked
+    }
+    const link = document.createElement('a');
+    link.href = 'https://studio.youtube.com';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   };
 
   const handleGenerateYoutubeSeo = async () => {
@@ -114,6 +157,7 @@ export function PosterPreviewPanel({
           headline: poster.poster.headline,
           shopName: poster.shopName,
           phone: poster.phone,
+          location: poster.location || '',
           language: poster.language,
         }),
       });
@@ -133,25 +177,47 @@ export function PosterPreviewPanel({
   const handleWhatsAppShare = async () => {
     if (!poster) return;
     const shareText = poster.captions.whatsapp || poster.poster.headline;
-    if (typeof navigator !== 'undefined' && navigator.share) {
+    let blob: Blob | null = null;
+
+    try {
+      blob = await exportPosterPngBlob({
+        poster,
+        format,
+        photoUrl,
+        logoUrl,
+        isPro,
+      });
+    } catch {
+      blob = null;
+    }
+
+    if (blob && typeof navigator !== 'undefined' && navigator.share) {
+      const file = new File([blob], 'poster.png', { type: 'image/png' });
       try {
-        const blob = await exportPosterPngBlob({
-          poster,
-          format,
-          photoUrl,
-          logoUrl,
-          isPro,
-        });
-        if (blob) {
-          const file = new File([blob], 'poster.png', { type: 'image/png' });
-          if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            await navigator.share({ text: shareText, files: [file] });
-            return;
-          }
+        if (navigator.canShare?.({ files: [file] })) {
+          await navigator.share({
+            title: poster.poster.headline,
+            text: shareText,
+            files: [file],
+          });
+          return;
         }
-      } catch {
-        // Fallback to wa.me URL below
+      } catch (err) {
+        // Silently abort if the user dismissed the native share sheet
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        // Otherwise fall through to automatic download + copy + WhatsApp link
       }
+    }
+
+    if (blob) {
+      triggerBlobDownload(blob, format, poster.design.themeName);
+    }
+    try {
+      await navigator.clipboard.writeText(shareText);
+    } catch {
+      // ignore clipboard errors on fallback
     }
     const encoded = encodeURIComponent(shareText);
     const waUrl = `https://wa.me/?text=${encoded}`;
@@ -159,7 +225,10 @@ export function PosterPreviewPanel({
     link.href = waUrl;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
     link.click();
+    link.remove();
+    showWhatsappToast(t.whatsappFallbackToast);
   };
 
   if (!poster) {
@@ -344,6 +413,16 @@ export function PosterPreviewPanel({
             {t.downloadYoutube}
           </button>
         </div>
+
+        {whatsappToast && (
+          <div
+            role="status"
+            className="mt-3 flex items-center justify-center gap-2 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-center text-xs font-semibold text-emerald-800"
+          >
+            <Check className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>{whatsappToast}</span>
+          </div>
+        )}
       </div>
 
       {/* Dedicated YouTube SEO Package when YouTube Thumbnail is selected */}
@@ -355,28 +434,52 @@ export function PosterPreviewPanel({
               <h3 className="text-base font-bold text-slate-900">{t.youtubeSeoTitle}</h3>
             </div>
             {yt && (
-              <button
-                type="button"
-                onClick={() =>
-                  handleCopy(
-                    'yt-all',
-                    `${yt.title}\n\n${yt.description}\n\n${ytHashtagsLine}`
-                  )
-                }
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white whitespace-nowrap hover:bg-slate-800"
-              >
-                {copiedKey === 'yt-all' ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>{t.copied}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    <span>{t.copyAllYoutube}</span>
-                  </>
-                )}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy(
+                      'yt-all',
+                      `${yt.title}\n\n${yt.description}\n\n${ytHashtagsLine}`
+                    )
+                  }
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 whitespace-nowrap hover:bg-slate-50"
+                >
+                  {copiedKey === 'yt-all' ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      <span className="text-emerald-700">{t.copied}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>{t.copyAllYoutube}</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyAndOpenYouTubeStudio(
+                      `${yt.title}\n\n${yt.description}\n\n${ytHashtagsLine}`
+                    )
+                  }
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-bold text-white whitespace-nowrap transition-colors hover:bg-rose-700"
+                >
+                  {copiedKey === 'yt-studio' ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-white" />
+                      <span>{t.youtubeStudioOpened}</span>
+                    </>
+                  ) : (
+                    <>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>{t.copyAllOpenYoutube}</span>
+                    </>
+                  )}
+                </button>
+              </div>
             )}
           </div>
 

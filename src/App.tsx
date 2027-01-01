@@ -8,6 +8,7 @@ import {
   Lock,
   Plus,
   Shuffle,
+  Sparkles,
   Trash2,
   Upload,
   Wand2,
@@ -47,6 +48,8 @@ import { ProLicenseModal } from './components/ProLicenseModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineBanner } from './components/OfflineBanner';
+import { LanguageDropdown } from './components/LanguageDropdown';
+import { BrandKitCard } from './components/BrandKitCard';
 
 type ActiveTab = 'create' | 'ideas' | 'saved';
 
@@ -62,6 +65,9 @@ export default function App() {
   const [offerText, setOfferText] = useState('');
   const [shopName, setShopName] = useState(initialProfile.shopName);
   const [phone, setPhone] = useState(initialProfile.phone);
+  const [location, setLocation] = useState(initialProfile.location);
+  const [brandColor, setBrandColor] = useState(initialProfile.brandColor);
+  const [useBrandColor, setUseBrandColor] = useState(initialProfile.useBrandColor);
   const [logoUrl, setLogoUrl] = useState<string | null>(initialProfile.logoDataUrl);
 
   const [quota, setQuota] = useState<QuotaState>(() => loadQuota());
@@ -79,6 +85,10 @@ export default function App() {
   const [ytTrendsError, setYtTrendsError] = useState<string | null>(null);
   const [selectedYtTrend, setSelectedYtTrend] = useState<YouTubeTrendIdea | null>(null);
 
+  const [isPolishing, setIsPolishing] = useState(false);
+  const [polishError, setPolishError] = useState<string | null>(null);
+  const [polishAlternatives, setPolishAlternatives] = useState<string[]>([]);
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [isRedesigning, setIsRedesigning] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
@@ -94,17 +104,24 @@ export default function App() {
   const isPro = Boolean(license?.valid);
   const remainingFree = getRemainingFree(quota);
 
-  // Sync HTML lang + dir for Arabic RTL
+  // Sync HTML lang + dir for RTL languages (Arabic, Urdu)
   useEffect(() => {
     document.documentElement.lang = language;
     document.documentElement.dir = t.dir;
     saveLanguage(language);
   }, [language, t.dir]);
 
-  // Persist shop profile convenience fields
+  // Persist Brand Kit convenience fields locally
   useEffect(() => {
-    saveShopProfile({ shopName, phone, logoDataUrl: logoUrl });
-  }, [shopName, phone, logoUrl]);
+    saveShopProfile({
+      shopName,
+      phone,
+      location,
+      brandColor,
+      useBrandColor,
+      logoDataUrl: logoUrl,
+    });
+  }, [shopName, phone, location, brandColor, useBrandColor, logoUrl]);
 
   // Re-verify stored license key on boot against server
   useEffect(() => {
@@ -220,6 +237,43 @@ export default function App() {
     e.target.value = '';
   };
 
+  const handlePolishOffer = async () => {
+    if (offerText.trim().length < 2) {
+      setPolishError(t.offerPlaceholder);
+      return;
+    }
+    setIsPolishing(true);
+    setPolishError(null);
+    try {
+      const res = await fetch('/api/polish-offer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          offerText: offerText.trim(),
+          shopName: shopName.trim(),
+          location: location.trim(),
+          language,
+        }),
+      });
+      const data = (await res.json()) as {
+        polished?: string;
+        alternatives?: string[];
+        error?: string;
+      };
+      if (!res.ok || !data.polished) {
+        setPolishError(`${t.errorPrefix} ${data.error || 'Could not polish offer text.'}`);
+        return;
+      }
+      setOfferText(data.polished);
+      setPolishAlternatives(Array.isArray(data.alternatives) ? data.alternatives : []);
+      if (genError) setGenError(null);
+    } catch {
+      setPolishError(`${t.errorPrefix} Network error. Please check your connection.`);
+    } finally {
+      setIsPolishing(false);
+    }
+  };
+
   const runGeneration = async (mode: 'create' | 'redesign' | 'surprise') => {
     if (!isPro && remainingFree <= 0 && mode !== 'redesign') {
       setShowProModal(true);
@@ -247,6 +301,8 @@ export default function App() {
           offerText: offerText.trim(),
           shopName: shopName.trim(),
           phone: phone.trim(),
+          location: location.trim(),
+          brandColor: useBrandColor ? brandColor : '',
           language,
           format,
           styleHint:
@@ -300,6 +356,8 @@ export default function App() {
 
   const handleSelectIdea = (idea: DailyIdea) => {
     setOfferText(idea.offerPrompt);
+    setPolishAlternatives([]);
+    setPolishError(null);
     setGenError(null);
     setActiveTab('create');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -308,6 +366,8 @@ export default function App() {
   const handleSelectYtTrend = (trend: YouTubeTrendIdea) => {
     setSelectedYtTrend(trend);
     setOfferText(trend.topicPrompt);
+    setPolishAlternatives([]);
+    setPolishError(null);
     setGenError(null);
     setActiveTab('create');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -316,6 +376,8 @@ export default function App() {
   const handleOpenSaved = (entry: SavedPosterEntry) => {
     setCurrentPoster(entry);
     setOfferText(entry.offerInput);
+    setPolishAlternatives([]);
+    setPolishError(null);
     if (entry.photoDataUrl) {
       setPhotoUrl(entry.photoDataUrl);
     }
@@ -390,34 +452,9 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Language selector + subtle Admin lock + PWA Install */}
+          {/* Zone 3: Language dropdown + subtle Admin lock + PWA Install */}
           <div className="flex items-center gap-2 shrink-0">
-            <div
-              className="flex items-center rounded-lg bg-slate-100 p-0.5 text-xs font-semibold"
-              role="group"
-              aria-label="Language"
-            >
-              {(
-                [
-                  { code: 'en', label: 'EN' },
-                  { code: 'ar', label: 'ع' },
-                  { code: 'ml', label: 'മ' },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.code}
-                  type="button"
-                  onClick={() => setLanguage(item.code)}
-                  className={`min-h-[32px] min-w-[30px] rounded-md px-2 whitespace-nowrap transition-colors ${
-                    language === item.code
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-500 hover:text-slate-900'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
+            <LanguageDropdown value={language} onChange={setLanguage} />
 
             <div className="hidden sm:block">
               <PWAInstallButton t={t} />
@@ -468,8 +505,22 @@ export default function App() {
 
             {/* 2-Column Desktop Studio / Single-Column Mobile */}
             <div className="grid items-start gap-6 lg:grid-cols-12 lg:gap-8">
-              {/* Left: Ultra-Simple 3-Step Form */}
-              <div className="space-y-5 lg:col-span-5">
+              {/* Left: Saved Brand Kit + Ultra-Simple 3-Step Form */}
+              <div className="space-y-4 lg:col-span-5">
+                <BrandKitCard
+                  shopName={shopName}
+                  phone={phone}
+                  location={location}
+                  brandColor={brandColor}
+                  useBrandColor={useBrandColor}
+                  onChangeShopName={setShopName}
+                  onChangePhone={setPhone}
+                  onChangeLocation={setLocation}
+                  onChangeBrandColor={setBrandColor}
+                  onToggleUseBrandColor={setUseBrandColor}
+                  t={t}
+                />
+
                 <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                   {/* Step 1: Upload Product Photo */}
                   <div>
@@ -565,12 +616,23 @@ export default function App() {
 
                   <hr className="my-5 border-slate-100" />
 
-                  {/* Step 2: Offer + Optional Shop Details */}
+                  {/* Step 2: Offer + AI Copy Enhancer + Custom Shop Logo */}
                   <div className="space-y-4">
                     <div>
-                      <label htmlFor="offer-input" className="block text-sm font-bold text-slate-900">
-                        {t.step2Label}
-                      </label>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label htmlFor="offer-input" className="block text-sm font-bold text-slate-900">
+                          {t.step2Label}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handlePolishOffer}
+                          disabled={isPolishing}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200/80 whitespace-nowrap transition-colors hover:bg-amber-100 disabled:opacity-60"
+                        >
+                          <Sparkles className={`h-3.5 w-3.5 shrink-0 ${isPolishing ? 'animate-pulse' : ''}`} />
+                          <span>{isPolishing ? t.polishingOffer : t.polishOffer}</span>
+                        </button>
+                      </div>
                       <textarea
                         id="offer-input"
                         rows={3}
@@ -578,10 +640,41 @@ export default function App() {
                         onChange={(e) => {
                           setOfferText(e.target.value);
                           if (genError) setGenError(null);
+                          if (polishError) setPolishError(null);
                         }}
                         placeholder={t.offerPlaceholder}
                         className="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:bg-white focus:outline-none"
                       />
+
+                      {polishError && (
+                        <p className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                          {polishError}
+                        </p>
+                      )}
+
+                      {polishAlternatives.length > 0 && (
+                        <div className="mt-2.5 space-y-1.5">
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            {t.polishAlternatives}
+                          </p>
+                          <div className="flex flex-col gap-1.5">
+                            {polishAlternatives.map((alt, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => {
+                                  setOfferText(alt);
+                                  if (genError) setGenError(null);
+                                }}
+                                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-start text-xs font-medium text-slate-700 transition-colors hover:border-amber-300 hover:bg-amber-50/60 hover:text-slate-900"
+                              >
+                                {alt}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {format === 'youtube' && selectedYtTrend && (
                         <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">
                           <span className="truncate">
@@ -602,36 +695,6 @@ export default function App() {
                           </button>
                         </div>
                       )}
-                    </div>
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div>
-                        <label htmlFor="shop-input" className="block text-xs font-semibold text-slate-600">
-                          {t.shopNameLabel}
-                        </label>
-                        <input
-                          id="shop-input"
-                          type="text"
-                          value={shopName}
-                          onChange={(e) => setShopName(e.target.value)}
-                          placeholder={t.shopNamePlaceholder}
-                          className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:bg-white focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="phone-input" className="block text-xs font-semibold text-slate-600">
-                          {t.phoneLabel}
-                        </label>
-                        <input
-                          id="phone-input"
-                          type="tel"
-                          dir="ltr"
-                          value={phone}
-                          onChange={(e) => setPhone(e.target.value)}
-                          placeholder={t.phonePlaceholder}
-                          className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:bg-white focus:outline-none"
-                        />
-                      </div>
                     </div>
 
                     {/* Custom Shop Logo (Pro Feature) */}

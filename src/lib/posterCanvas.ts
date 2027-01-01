@@ -60,11 +60,23 @@ function ensureReadablePalette(raw: PosterPalette): PosterPalette {
 }
 
 function getFontStack(pair: string, lang: Language, role: 'display' | 'body'): string {
-  if (lang === 'ar') {
-    return '"Cairo", "Plus Jakarta Sans", sans-serif';
-  }
-  if (lang === 'ml') {
-    return '"Noto Sans Malayalam", "Plus Jakarta Sans", sans-serif';
+  switch (lang) {
+    case 'ar':
+      return '"Cairo", "Plus Jakarta Sans", sans-serif';
+    case 'ur':
+      return '"Noto Naskh Arabic", "Cairo", sans-serif';
+    case 'ml':
+      return '"Noto Sans Malayalam", "Plus Jakarta Sans", sans-serif';
+    case 'hi':
+      return '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif';
+    case 'ta':
+      return '"Noto Sans Tamil", "Plus Jakarta Sans", sans-serif';
+    case 'kn':
+      return '"Noto Sans Kannada", "Plus Jakarta Sans", sans-serif';
+    case 'te':
+      return '"Noto Sans Telugu", "Plus Jakarta Sans", sans-serif';
+    default:
+      break;
   }
   if (role === 'body') {
     return '"Plus Jakarta Sans", system-ui, sans-serif';
@@ -79,6 +91,14 @@ function getFontStack(pair: string, lang: Language, role: 'display' | 'body'): s
     default:
       return '"Bricolage Grotesque", "Plus Jakarta Sans", sans-serif';
   }
+}
+
+function isIndicScript(lang: Language): boolean {
+  return lang === 'ml' || lang === 'hi' || lang === 'ta' || lang === 'kn' || lang === 'te';
+}
+
+function isRtlLanguage(lang: Language): boolean {
+  return lang === 'ar' || lang === 'ur';
 }
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
@@ -663,6 +683,7 @@ function drawFooter(
   H: number,
   shopName: string,
   phone: string,
+  location: string,
   ctaText: string,
   p: PosterPalette,
   bodyFont: string,
@@ -671,6 +692,7 @@ function drawFooter(
 ) {
   const hasShop = shopName.trim().length > 0;
   const hasPhone = phone.trim().length > 0;
+  const hasLocation = location.trim().length > 0;
   const footerY = H - (isPro ? 118 : 138);
 
   ctx.save();
@@ -692,19 +714,23 @@ function drawFooter(
     ctx.fillText(ctaText, W / 2, cy + ch / 2 + 1);
   }
 
-  // Divider line + Shop / Phone bar
-  if (hasShop || hasPhone) {
+  // Shop / Location / Phone bar
+  if (hasShop || hasPhone || hasLocation) {
     ctx.fillStyle = luminance(p.bgMid) > 0.5 ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.12)';
-    roundRectPath(ctx, 72, footerY, W - 144, 72, 20);
+    roundRectPath(ctx, 64, footerY, W - 128, 74, 20);
     ctx.fill();
 
     ctx.fillStyle = p.primaryText;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
-    const pieces = [hasShop ? shopName.trim() : '', hasPhone ? phone.trim() : ''].filter(Boolean);
-    const barText = pieces.join('   •   ');
-    ctx.font = `700 26px ${bodyFont}`;
-    ctx.fillText(barText, W / 2, footerY + 37, W - 180);
+    const pieces = [
+      hasShop ? shopName.trim() : '',
+      hasLocation ? location.trim() : '',
+      hasPhone ? phone.trim() : '',
+    ].filter(Boolean);
+    const barText = pieces.join('   ·   ');
+    ctx.font = `700 ${pieces.length === 3 ? 23 : 26}px ${bodyFont}`;
+    ctx.fillText(barText, W / 2, footerY + 38, W - 168);
   }
 
   // Subtle watermark ONLY for free tier
@@ -749,7 +775,8 @@ export async function renderPosterToCanvas(
 
   const p = ensureReadablePalette(poster.design.palette);
   const lang = poster.language;
-  const isRtl = lang === 'ar';
+  const isRtl = isRtlLanguage(lang);
+  const isIndic = isIndicScript(lang);
   const displayFont = getFontStack(poster.design.fontPair, lang, 'display');
   const bodyFont = getFontStack(poster.design.fontPair, lang, 'body');
 
@@ -827,7 +854,7 @@ export async function renderPosterToCanvas(
       cy += 46;
 
       ctx.fillStyle = p.primaryText;
-      const headSize = lang === 'ml' ? 62 : lang === 'ar' ? 76 : 82;
+      const headSize = isIndic ? 62 : isRtl ? 74 : 82;
       ctx.font = `800 ${headSize}px ${displayFont}`;
       const hLines = wrapTextLines(ctx, poster.poster.headline, 620, 3);
       hLines.forEach((line) => {
@@ -850,10 +877,12 @@ export async function renderPosterToCanvas(
       });
 
       // Quiet channel/shop footer inside text column
-      const meta = [poster.shopName.trim(), poster.phone.trim()].filter(Boolean).join('  ·  ');
+      const meta = [poster.shopName.trim(), (poster.location || '').trim(), poster.phone.trim()]
+        .filter(Boolean)
+        .join('  ·  ');
       if (meta) {
         ctx.fillStyle = rgba(p.primaryText, 0.85);
-        ctx.font = `700 22px ${bodyFont}`;
+        ctx.font = `700 21px ${bodyFont}`;
         ctx.textBaseline = 'bottom';
         ctx.fillText(meta, textX, H - 50, 610);
       }
@@ -884,7 +913,7 @@ export async function renderPosterToCanvas(
       cy += 48;
 
       ctx.fillStyle = p.primaryText;
-      const headSize = lang === 'ml' ? 68 : lang === 'ar' ? 86 : 94;
+      const headSize = isIndic ? 68 : isRtl ? 84 : 94;
       ctx.font = `800 ${headSize}px ${displayFont}`;
       const hLines = wrapTextLines(ctx, poster.poster.headline, useFullBleed ? 820 : 980, 2);
       hLines.forEach((line) => {
@@ -907,10 +936,12 @@ export async function renderPosterToCanvas(
         cy += 42;
       });
 
-      const meta = [poster.shopName.trim(), poster.phone.trim()].filter(Boolean).join('  ·  ');
+      const meta = [poster.shopName.trim(), (poster.location || '').trim(), poster.phone.trim()]
+        .filter(Boolean)
+        .join('  ·  ');
       if (meta) {
         ctx.fillStyle = rgba(p.primaryText, 0.85);
-        ctx.font = `700 22px ${bodyFont}`;
+        ctx.font = `700 21px ${bodyFont}`;
         ctx.textBaseline = 'bottom';
         ctx.fillText(meta, anchorX, H - 48, 860);
       }
@@ -969,7 +1000,7 @@ export async function renderPosterToCanvas(
 
     // Headline
     ctx.fillStyle = p.primaryText;
-    const headSize = lang === 'ar' ? 70 : lang === 'ml' ? 58 : 74;
+    const headSize = isRtl ? 70 : isIndic ? 56 : 74;
     ctx.font = `800 ${headSize}px ${displayFont}`;
     const hLines = wrapTextLines(ctx, poster.poster.headline, 465, 4);
     hLines.forEach((line) => {
@@ -1025,13 +1056,7 @@ export async function renderPosterToCanvas(
     // Headline below photo
     let cy = frameY + frameH + (isStory ? 78 : 42);
     ctx.fillStyle = p.primaryText;
-    const headSize = isStory
-      ? lang === 'ml'
-        ? 68
-        : 84
-      : lang === 'ml'
-      ? 52
-      : 66;
+    const headSize = isStory ? (isIndic ? 66 : 84) : isIndic ? 50 : 66;
     ctx.font = `800 ${headSize}px ${displayFont}`;
     const hLines = wrapTextLines(ctx, poster.poster.headline, W - 140, isStory ? 3 : 2);
     hLines.forEach((line) => {
@@ -1079,13 +1104,7 @@ export async function renderPosterToCanvas(
 
     // Monumental Headline
     ctx.fillStyle = p.primaryText;
-    const headSize = isStory
-      ? lang === 'ml'
-        ? 82
-        : 108
-      : lang === 'ml'
-      ? 68
-      : 92;
+    const headSize = isStory ? (isIndic ? 78 : 108) : isIndic ? 64 : 92;
     ctx.font = `800 ${headSize}px ${displayFont}`;
     const hLines = wrapTextLines(ctx, poster.poster.headline, W - 150, 4);
     hLines.forEach((line) => {
@@ -1117,6 +1136,7 @@ export async function renderPosterToCanvas(
     H,
     poster.shopName,
     poster.phone,
+    poster.location || '',
     poster.poster.ctaText,
     p,
     bodyFont,

@@ -1,4 +1,33 @@
-export type Language = 'en' | 'ar' | 'ml';
+export type Language =
+  | 'en'
+  | 'ar'
+  | 'ml'
+  | 'hi'
+  | 'ta'
+  | 'ur'
+  | 'kn'
+  | 'te'
+  | 'fr'
+  | 'es';
+
+export const SUPPORTED_LANGUAGES: ReadonlyArray<{
+  code: Language;
+  short: string;
+  label: string;
+  nativeLabel: string;
+  dir: 'ltr' | 'rtl';
+}> = [
+  { code: 'en', short: 'EN', label: 'English', nativeLabel: 'English', dir: 'ltr' },
+  { code: 'ar', short: 'AR', label: 'Arabic', nativeLabel: 'عربي', dir: 'rtl' },
+  { code: 'ml', short: 'ML', label: 'Malayalam', nativeLabel: 'മലയാളം', dir: 'ltr' },
+  { code: 'hi', short: 'HI', label: 'Hindi', nativeLabel: 'हिन्दी', dir: 'ltr' },
+  { code: 'ta', short: 'TA', label: 'Tamil', nativeLabel: 'தமிழ்', dir: 'ltr' },
+  { code: 'ur', short: 'UR', label: 'Urdu', nativeLabel: 'اردو', dir: 'rtl' },
+  { code: 'kn', short: 'KN', label: 'Kannada', nativeLabel: 'ಕನ್ನಡ', dir: 'ltr' },
+  { code: 'te', short: 'TE', label: 'Telugu', nativeLabel: 'తెలుగు', dir: 'ltr' },
+  { code: 'fr', short: 'FR', label: 'French', nativeLabel: 'Français', dir: 'ltr' },
+  { code: 'es', short: 'ES', label: 'Spanish', nativeLabel: 'Español', dir: 'ltr' },
+];
 
 export type PosterFormat = 'post' | 'story' | 'youtube';
 
@@ -100,6 +129,8 @@ export interface GeneratedPoster {
   offerInput: string;
   shopName: string;
   phone: string;
+  location?: string;
+  brandColor?: string;
   design: PosterDesignSpec;
   poster: PosterCopy;
   captions: SocialCaptions;
