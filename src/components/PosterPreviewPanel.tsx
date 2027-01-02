@@ -21,7 +21,12 @@ import type {
   YouTubeCornerBadge,
   YouTubeMeta,
 } from '../types';
-import { exportPosterPngBlob, renderPosterToCanvas } from '../lib/posterCanvas';
+import {
+  canvasToPngBlob,
+  exportPosterPngBlob,
+  getTrendingTextStyleName,
+  renderPosterToCanvas,
+} from '../lib/posterCanvas';
 import { POSTER_TEMPLATES } from '../lib/templates';
 import type { UIStrings } from '../lib/i18n';
 
@@ -30,6 +35,8 @@ interface PosterPreviewPanelProps {
   format: PosterFormat;
   onFormatChange: (format: PosterFormat) => void;
   photoUrl: string | null;
+  photoUrls?: string[];
+  photoLabels?: Record<string, string>;
   mockupId: MockupId | null;
   dynamicVisual: DynamicVisualSpec | null;
   priceTag: PriceTagInfo;
@@ -47,6 +54,8 @@ export function PosterPreviewPanel({
   format,
   onFormatChange,
   photoUrl,
+  photoUrls,
+  photoLabels,
   mockupId,
   dynamicVisual,
   priceTag,
@@ -60,6 +69,8 @@ export function PosterPreviewPanel({
 }: PosterPreviewPanelProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const renderReadyRef = useRef(false);
+  const renderSeqRef = useRef(0);
   const [captionTab, setCaptionTab] = useState<'instagram' | 'whatsapp' | 'tiktok'>('instagram');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
@@ -78,11 +89,18 @@ export function PosterPreviewPanel({
   }, []);
 
   useEffect(() => {
-    if (!poster || !canvasRef.current) return;
-    renderPosterToCanvas(canvasRef.current, {
+    if (!poster || !canvasRef.current) {
+      renderReadyRef.current = false;
+      return;
+    }
+    const seq = ++renderSeqRef.current;
+    renderReadyRef.current = false;
+    void renderPosterToCanvas(canvasRef.current, {
       poster,
       format,
       photoUrl,
+      photoUrls,
+      photoLabels,
       logoUrl,
       isPro,
       mockupId,
@@ -90,11 +108,17 @@ export function PosterPreviewPanel({
       priceTag,
       ytCornerBadge,
       ytSpotlightGlow,
+    }).then(() => {
+      if (seq === renderSeqRef.current) {
+        renderReadyRef.current = true;
+      }
     });
   }, [
     poster,
     format,
     photoUrl,
+    photoUrls,
+    photoLabels,
     logoUrl,
     isPro,
     mockupId,
@@ -141,18 +165,23 @@ export function PosterPreviewPanel({
     if (!poster) return;
     setDownloading(targetFormat);
     try {
-      const blob = await exportPosterPngBlob({
-        poster,
-        format: targetFormat,
-        photoUrl,
-        logoUrl,
-        isPro,
-        mockupId,
-        dynamicVisual,
-        priceTag,
-        ytCornerBadge,
-        ytSpotlightGlow,
-      });
+      const blob =
+        targetFormat === format && renderReadyRef.current && canvasRef.current
+          ? await canvasToPngBlob(canvasRef.current)
+          : await exportPosterPngBlob({
+              poster,
+              format: targetFormat,
+              photoUrl,
+              photoUrls,
+              photoLabels,
+              logoUrl,
+              isPro,
+              mockupId,
+              dynamicVisual,
+              priceTag,
+              ytCornerBadge,
+              ytSpotlightGlow,
+            });
       if (!blob) return;
       triggerBlobDownload(blob, targetFormat, poster.design.themeName);
     } finally {
@@ -223,18 +252,23 @@ export function PosterPreviewPanel({
     let blob: Blob | null = null;
 
     try {
-      blob = await exportPosterPngBlob({
-        poster,
-        format,
-        photoUrl,
-        logoUrl,
-        isPro,
-        mockupId,
-        dynamicVisual,
-        priceTag,
-        ytCornerBadge,
-        ytSpotlightGlow,
-      });
+      blob =
+        renderReadyRef.current && canvasRef.current
+          ? await canvasToPngBlob(canvasRef.current)
+          : await exportPosterPngBlob({
+              poster,
+              format,
+              photoUrl,
+              photoUrls,
+              photoLabels,
+              logoUrl,
+              isPro,
+              mockupId,
+              dynamicVisual,
+              priceTag,
+              ytCornerBadge,
+              ytSpotlightGlow,
+            });
     } catch {
       blob = null;
     }
@@ -407,6 +441,14 @@ export function PosterPreviewPanel({
         {/* Quiet theme caption */}
         <p className="mt-3 text-center text-xs text-slate-500">
           {t.designLabel}: <span className="font-semibold text-slate-700">{poster.design.themeName}</span>
+          {!photoUrl && (!photoUrls || photoUrls.length === 0) && !mockupId && !dynamicVisual && (
+            <>
+              <span className="mx-1.5" aria-hidden="true">·</span>
+              <span className="font-semibold text-rose-600">
+                {getTrendingTextStyleName(poster.id, poster.design.themeName)}
+              </span>
+            </>
+          )}
           <span className="mx-1.5" aria-hidden="true">·</span>
           <span className="tabular-nums">{dimsLabel}</span>
         </p>

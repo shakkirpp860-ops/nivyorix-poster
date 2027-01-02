@@ -1,3 +1,4 @@
+import { SUPPORTED_LANGUAGES } from '../types';
 import type { LicenseInfo, QuotaState, SavedPosterEntry, Language } from '../types';
 
 const KEYS = {
@@ -202,12 +203,10 @@ export function saveShopProfile(profile: ShopProfile): void {
   }
 }
 
-const VALID_LANGS: Language[] = ['en', 'ar', 'ml', 'hi', 'ta', 'ur', 'kn', 'te', 'fr', 'es'];
-
 export function loadLanguage(): Language {
   try {
-    const raw = localStorage.getItem(KEYS.language) as Language | null;
-    if (raw && VALID_LANGS.includes(raw)) return raw;
+    const raw = localStorage.getItem(KEYS.language);
+    if (raw && SUPPORTED_LANGUAGES.some((l) => l.code === raw)) return raw;
     return 'en';
   } catch {
     return 'en';

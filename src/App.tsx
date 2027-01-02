@@ -3,6 +3,8 @@ import {
   Bookmark,
   ChevronDown,
   Crown,
+  HelpCircle,
+  Image as ImageIcon,
   KeyRound,
   Lightbulb,
   Lock,
@@ -11,6 +13,7 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  Type,
   Upload,
   Wand2,
   X,
@@ -33,10 +36,19 @@ import type {
   YouTubeMeta,
   YouTubeTrendIdea,
 } from './types';
-import { STRINGS } from './lib/i18n';
+import { getUIStrings } from './lib/i18n';
 import { findBusinessCategory } from './lib/businessCategories';
 import { findMockup } from './lib/mockups';
 import { findTemplate } from './lib/templates';
+import {
+  buildPollinationsPhotoUrl,
+  buildProductSearchPhotoUrls,
+  getCategoryFallbackImage,
+  preloadSearchPhotosWithFallback,
+  probeCorsImage,
+  STUDIO_FALLBACK_POOL,
+} from './lib/hdPhotoEngine';
+import { compressImageFile, preloadImagesInParallel } from './lib/imagePerformance';
 import {
   consumeOneQuota,
   deleteSavedPoster,
@@ -67,6 +79,7 @@ import {
   ProductVisualPicker,
   type VisualSourceMode,
 } from './components/ProductVisualPicker';
+import { QuickGuideModal } from './components/QuickGuideModal';
 
 type ActiveTab = 'create' | 'ideas' | 'saved';
 
@@ -80,10 +93,18 @@ export default function App() {
   const [customBusinessName, setCustomBusinessName] = useState(initialProfile.customBusinessName);
   const [productName, setProductName] = useState(initialProfile.productName);
 
-  const [visualMode, setVisualMode] = useState<VisualSourceMode>(
-    initialCategory.defaultMockup ? 'mockup' : 'auto'
-  );
+  const [visualMode, setVisualMode] = useState<VisualSourceMode>('hd-photo');
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [hdPhotoUrl, setHdPhotoUrl] = useState<string | null>(() =>
+    getCategoryFallbackImage(initialProfile.businessType)
+  );
+  const [hdPhotoLoading, setHdPhotoLoading] = useState(false);
+  const [hdPhotoError, setHdPhotoError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<string[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [selectedPhotos, setSelectedPhotos] = useState<string[]>([]);
+  const [photoLabels, setPhotoLabels] = useState<Record<string, string>>({});
   const [mockupId, setMockupId] = useState<MockupId | null>(initialCategory.defaultMockup);
   const [dynamicVisual, setDynamicVisual] = useState<DynamicVisualSpec | null>(null);
   const [dynamicVisualLoading, setDynamicVisualLoading] = useState(false);
@@ -134,11 +155,14 @@ export default function App() {
 
   const [showProModal, setShowProModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
+  const [showGuideModal, setShowGuideModal] = useState(false);
 
+  const hdFetchTokenRef = useRef(0);
+  const searchTokenRef = useRef(0);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const previewAnchorRef = useRef<HTMLDivElement | null>(null);
 
-  const t = STRINGS[language];
+  const t = getUIStrings(language);
   const isPro = Boolean(license?.valid);
   const remainingFree = getRemainingFree(quota);
   const selectedCategory = findBusinessCategory(businessType);
@@ -343,17 +367,134 @@ export default function App() {
     ]
   );
 
+  // Warm local studio fallback images once on boot for instant 0ms fallback & canvas rendering
+  useEffect(() => {
+    void preloadImagesInParallel([...STUDIO_FALLBACK_POOL], 3000);
+  }, []);
+
+  const fetchHdCategoryPhoto = useCallback(
+    async (catId: string, catLabel: string, prodName: string) => {
+      const token = ++hdFetchTokenRef.current;
+      const fallback = getCategoryFallbackImage(catId);
+      // Show crisp local fallback immediately so mobile users never stare at a spinner
+      setHdPhotoUrl((prev) => prev || fallback);
+      setHdPhotoLoading(true);
+      setHdPhotoError(null);
+      const seed = Math.floor(Math.random() * 999999);
+      const url = buildPollinationsPhotoUrl(catId, catLabel, prodName, seed);
+
+      // Fast 3-second timeout — swaps smoothly if live HD photo loads quickly, else keeps instant studio fallback
+      const ok = await probeCorsImage(url, 3000);
+      if (token !== hdFetchTokenRef.current) return;
+
+      if (ok) {
+        setHdPhotoUrl(url);
+      } else {
+        setHdPhotoUrl(fallback);
+      }
+      setHdPhotoLoading(false);
+    },
+    []
+  );
+
+  // Auto-fetch a real vibrant HD photo for the active business category on first load
+  useEffect(() => {
+    void fetchHdCategoryPhoto(businessType, categoryLabel, productName);
+    // Only auto-trigger when category changes; manual edits use "New Photo" button
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [businessType, fetchHdCategoryPhoto]);
+
+  const handleRunPhotoSearch = useCallback(() => {
+    const q = searchQuery.trim() || productName.trim();
+    if (q.length < 2) return;
+    const token = ++searchTokenRef.current;
+    setSearchLoading(true);
+    const seed = Math.floor(Math.random() * 900000) + 1000;
+    const urls = buildProductSearchPhotoUrls(q, categoryLabel, seed);
+    setSearchResults(urls);
+    setVisualMode('search');
+
+    // Parallel preload with fast 3-second timeout fallback to instant studio visuals
+    void preloadSearchPhotosWithFallback(urls, 3000, seed).then((resolved) => {
+      if (token !== searchTokenRef.current) return;
+      setSearchResults(resolved);
+      const swapMap = new Map<string, string>();
+      urls.forEach((orig, idx) => {
+        if (resolved[idx] && resolved[idx] !== orig) {
+          swapMap.set(orig, resolved[idx]);
+        }
+      });
+      if (swapMap.size > 0) {
+        setSelectedPhotos((prev) =>
+          prev.some((u) => swapMap.has(u))
+            ? Array.from(new Set(prev.map((u) => swapMap.get(u) ?? u)))
+            : prev
+        );
+        setPhotoLabels((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          swapMap.forEach((fallbackUrl, origUrl) => {
+            if (origUrl in next) {
+              if (!next[fallbackUrl]) next[fallbackUrl] = next[origUrl];
+              delete next[origUrl];
+              changed = true;
+            }
+          });
+          return changed ? next : prev;
+        });
+      }
+      setSearchLoading(false);
+    });
+  }, [searchQuery, productName, categoryLabel]);
+
+  const handleToggleSelectedPhoto = useCallback((url: string) => {
+    setSelectedPhotos((prev) => {
+      if (prev.includes(url)) {
+        const next = prev.filter((item) => item !== url);
+        if (next.length === 0) {
+          setVisualMode('hd-photo');
+        }
+        setPhotoLabels((labels) => {
+          if (!(url in labels)) return labels;
+          const copy = { ...labels };
+          delete copy[url];
+          return copy;
+        });
+        return next;
+      }
+      setVisualMode('search');
+      return [...prev, url];
+    });
+  }, []);
+
+  const handleChangePhotoLabel = useCallback((url: string, label: string) => {
+    setPhotoLabels((prev) => ({ ...prev, [url]: label }));
+  }, []);
+
+  const handleAddUploadedPhotos = useCallback((dataUrls: string[]) => {
+    if (dataUrls.length === 0) return;
+    setPhotoUrl(dataUrls[0]);
+    setSelectedPhotos((prev) => {
+      const additions = dataUrls.filter((u) => !prev.includes(u));
+      if (additions.length === 0) return prev;
+      return [...prev, ...additions];
+    });
+    setVisualMode('upload');
+  }, []);
+
   const handleChangeBusinessType = (nextId: string) => {
     const nextCat = findBusinessCategory(nextId);
     setBusinessType(nextId);
-    if (visualMode !== 'upload') {
-      if (nextCat.defaultMockup) {
-        setMockupId(nextCat.defaultMockup);
-        setVisualMode('mockup');
-      } else {
-        setVisualMode('auto');
-        void fetchDynamicVisual(nextCat.label, nextCat.defaultMotif);
-      }
+    const nextLabel = nextId === 'other-custom' && customBusinessName.trim()
+      ? customBusinessName.trim()
+      : nextCat.label;
+    if (visualMode !== 'upload' && visualMode !== 'text-only' && selectedPhotos.length === 0) {
+      setVisualMode('hd-photo');
+      setHdPhotoUrl(getCategoryFallbackImage(nextId));
+      void fetchHdCategoryPhoto(nextId, nextLabel, productName);
+    }
+    if (nextCat.defaultMockup) {
+      setMockupId(nextCat.defaultMockup);
     }
   };
 
@@ -363,26 +504,33 @@ export default function App() {
     }
   }, [format, language, fetchYouTubeTrends]);
 
-  const effectiveMockupId: MockupId | null = visualMode === 'mockup' ? mockupId : null;
-  const effectivePhotoUrl: string | null =
-    visualMode === 'upload'
-      ? photoUrl
-      : visualMode === 'mockup'
-      ? findMockup(mockupId)?.imageUrl ?? null
-      : null;
+  const isTextOnlyMode = visualMode === 'text-only';
+  const effectiveMockupId: MockupId | null =
+    !isTextOnlyMode && visualMode === 'mockup' && selectedPhotos.length === 0 ? mockupId : null;
+  const effectivePhotoUrls: string[] = isTextOnlyMode
+    ? []
+    : selectedPhotos.length > 0
+    ? selectedPhotos
+    : visualMode === 'upload' && photoUrl
+    ? [photoUrl]
+    : visualMode === 'mockup'
+    ? (() => {
+        const mUrl = findMockup(mockupId)?.imageUrl;
+        return mUrl ? [mUrl] : [];
+      })()
+    : visualMode === 'hd-photo' && hdPhotoUrl
+    ? [hdPhotoUrl]
+    : [];
+  const effectivePhotoUrl: string | null = effectivePhotoUrls[0] ?? null;
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setLogoUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    const compressed = await compressImageFile(file, 512, 0.9, true);
+    if (compressed) {
+      setLogoUrl(compressed);
+    }
   };
 
   const handlePolishOffer = async () => {
@@ -503,13 +651,17 @@ export default function App() {
         setQuota(updatedQuota);
       }
 
-      // Save to history
+      // Save to history (keep remote URLs or small data URLs inside localStorage budget)
+      const safeSavedUrls = effectivePhotoUrls
+        .filter((u) => !u.startsWith('data:') || u.length < 150000)
+        .slice(0, 12);
       const entry: SavedPosterEntry = {
         ...enriched,
         photoDataUrl:
           visualMode === 'upload' && photoUrl && photoUrl.length < 350000
             ? photoUrl
             : undefined,
+        photoUrls: safeSavedUrls.length > 0 ? safeSavedUrls : undefined,
       };
       setSavedPosters(savePosterEntry(entry));
       setActiveTab('create');
@@ -554,7 +706,7 @@ export default function App() {
 
   const handleFillBusinessIdea = (idea: BusinessIdea) => {
     setOfferText(idea.dialogue);
-    if (idea.suggestedMockup && visualMode !== 'upload') {
+    if (idea.suggestedMockup && visualMode !== 'upload' && visualMode !== 'text-only' && selectedPhotos.length === 0) {
       setMockupId(idea.suggestedMockup);
       setVisualMode('mockup');
     }
@@ -570,7 +722,7 @@ export default function App() {
     setPolishError(null);
     setGenError(null);
     let nextMockup: MockupId | null | undefined = undefined;
-    if (idea.suggestedMockup && visualMode !== 'upload') {
+    if (idea.suggestedMockup && visualMode !== 'upload' && visualMode !== 'text-only' && selectedPhotos.length === 0) {
       setMockupId(idea.suggestedMockup);
       setVisualMode('mockup');
       nextMockup = idea.suggestedMockup;
@@ -607,15 +759,24 @@ export default function App() {
     }
     setPolishAlternatives([]);
     setPolishError(null);
-    if (entry.photoDataUrl) {
+    if (entry.photoUrls && entry.photoUrls.length > 0) {
+      setSelectedPhotos(entry.photoUrls);
+      setVisualMode(entry.photoUrls[0].startsWith('data:') ? 'upload' : 'search');
+    } else if (entry.photoDataUrl) {
       setPhotoUrl(entry.photoDataUrl);
+      setSelectedPhotos([entry.photoDataUrl]);
       setVisualMode('upload');
     } else if (entry.mockupId) {
+      setSelectedPhotos([]);
       setMockupId(entry.mockupId);
       setVisualMode('mockup');
     } else if (entry.dynamicVisual) {
+      setSelectedPhotos([]);
       setDynamicVisual(entry.dynamicVisual);
       setVisualMode('auto');
+    } else {
+      setSelectedPhotos([]);
+      setVisualMode('text-only');
     }
     setActiveTab('create');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -688,8 +849,18 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Language dropdown + subtle Admin lock + PWA Install */}
+          {/* Zone 3: Quick Guide + Language dropdown + subtle Admin lock + PWA Install */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowGuideModal(true)}
+              aria-label={t.guideBtn}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 transition-colors hover:border-slate-300 hover:bg-white hover:text-slate-900"
+            >
+              <HelpCircle className="h-4 w-4 text-rose-500 shrink-0" />
+              <span className="hidden sm:inline">{t.guideBtn}</span>
+            </button>
+
             <LanguageDropdown value={language} onChange={setLanguage} />
 
             <div className="hidden sm:block">
@@ -758,7 +929,7 @@ export default function App() {
                 />
 
                 <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-                  {/* Step 1: Select Business Type */}
+                  {/* Step 1: Select Business Type + Simple 2-Mode Poster Switch */}
                   <div>
                     <h2 className="mb-2.5 text-sm font-bold text-slate-900">
                       1. Select Your Business Type
@@ -769,6 +940,45 @@ export default function App() {
                       onChange={handleChangeBusinessType}
                       onCustomChange={setCustomBusinessName}
                     />
+
+                    {/* Simple 2-Mode Poster Switch */}
+                    <div
+                      role="group"
+                      aria-label="Poster mode"
+                      className="mt-4 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (visualMode === 'text-only') {
+                            setVisualMode(selectedPhotos.length > 0 ? 'search' : 'hd-photo');
+                            if (selectedPhotos.length === 0 && !hdPhotoUrl) {
+                              void fetchHdCategoryPhoto(businessType, categoryLabel, productName);
+                            }
+                          }
+                        }}
+                        className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold whitespace-nowrap transition-all ${
+                          !isTextOnlyMode
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <ImageIcon className="h-4 w-4 shrink-0 text-rose-600" />
+                        <span>Photo Ad Poster</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVisualMode('text-only')}
+                        className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold whitespace-nowrap transition-all ${
+                          isTextOnlyMode
+                            ? 'bg-slate-900 text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Type className="h-4 w-4 shrink-0" />
+                        <span>Text-Only Poster</span>
+                      </button>
+                    </div>
                   </div>
 
                   <hr className="my-5 border-slate-100" />
@@ -803,47 +1013,89 @@ export default function App() {
 
                   <hr className="my-5 border-slate-100" />
 
-                  {/* Step 3: Product Visual / Mockups / Photo Upload */}
-                  <div>
-                    <div className="mb-2.5 flex items-baseline justify-between gap-2">
-                      <h2 className="text-sm font-bold text-slate-900">
-                        3. Product Visual
-                      </h2>
-                      <span className="text-xs text-slate-400">
-                        Mockup, Auto Visual, or Photo
-                      </span>
+                  {/* Step 3: Photo Ad Controls OR Clean Text-Only Note */}
+                  {isTextOnlyMode ? (
+                    <div className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white">
+                        <Type className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900">
+                          Text-Only Trending Poster Active
+                        </p>
+                        <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">
+                          Zero photos — automatically cycles through 3D Glassmorphism, Swiss Grid, Gradient Mesh, Geometric Split &amp; Luxury Spotlight.
+                        </p>
+                      </div>
                     </div>
-                    <ProductVisualPicker
-                      mode={visualMode}
-                      photoUrl={photoUrl}
-                      mockupId={mockupId}
-                      dynamicVisual={dynamicVisual}
-                      dynamicVisualLoading={dynamicVisualLoading}
-                      dynamicVisualError={dynamicVisualError}
-                      onUploadPhoto={(dataUrl) => {
-                        setPhotoUrl(dataUrl);
-                        setVisualMode('upload');
-                      }}
-                      onSelectMockup={(id) => {
-                        setMockupId(id);
-                        setVisualMode('mockup');
-                      }}
-                      onSelectAutoVisual={() => {
-                        setVisualMode('auto');
-                        if (!dynamicVisual) {
+                  ) : (
+                    <div>
+                      <div className="mb-2.5 flex items-baseline justify-between gap-2">
+                        <h2 className="text-sm font-bold text-slate-900">
+                          3. Product Photos (Unlimited)
+                        </h2>
+                        <span className="text-xs text-slate-400">
+                          Smart auto-grid collage
+                        </span>
+                      </div>
+                      <ProductVisualPicker
+                        mode={visualMode}
+                        categoryLabel={categoryLabel}
+                        hdPhotoUrl={hdPhotoUrl}
+                        hdPhotoLoading={hdPhotoLoading}
+                        hdPhotoError={hdPhotoError}
+                        searchQuery={searchQuery}
+                        searchResults={searchResults}
+                        searchLoading={searchLoading}
+                        selectedPhotos={selectedPhotos}
+                        photoLabels={photoLabels}
+                        mockupId={mockupId}
+                        dynamicVisual={dynamicVisual}
+                        dynamicVisualLoading={dynamicVisualLoading}
+                        dynamicVisualError={dynamicVisualError}
+                        onChangeSearchQuery={setSearchQuery}
+                        onRunPhotoSearch={handleRunPhotoSearch}
+                        onToggleSelectedPhoto={handleToggleSelectedPhoto}
+                        onChangePhotoLabel={handleChangePhotoLabel}
+                        onClearSelectedPhotos={() => {
+                          setSelectedPhotos([]);
+                          setPhotoLabels({});
+                          setPhotoUrl(null);
+                          setVisualMode('hd-photo');
+                        }}
+                        onAddUploadedPhotos={handleAddUploadedPhotos}
+                        onSelectHdPhoto={() => {
+                          setSelectedPhotos([]);
+                          setVisualMode('hd-photo');
+                          if (!hdPhotoUrl) {
+                            void fetchHdCategoryPhoto(businessType, categoryLabel, productName);
+                          }
+                        }}
+                        onRefreshHdPhoto={() => {
+                          setSelectedPhotos([]);
+                          setVisualMode('hd-photo');
+                          void fetchHdCategoryPhoto(businessType, categoryLabel, productName);
+                        }}
+                        onSelectMockup={(id) => {
+                          setSelectedPhotos([]);
+                          setMockupId(id);
+                          setVisualMode('mockup');
+                        }}
+                        onSelectAutoVisual={() => {
+                          setSelectedPhotos([]);
+                          setVisualMode('auto');
+                          if (!dynamicVisual) {
+                            void fetchDynamicVisual();
+                          }
+                        }}
+                        onRefreshDynamicVisual={() => {
+                          setSelectedPhotos([]);
+                          setVisualMode('auto');
                           void fetchDynamicVisual();
-                        }
-                      }}
-                      onRefreshDynamicVisual={() => {
-                        setVisualMode('auto');
-                        void fetchDynamicVisual();
-                      }}
-                      onClearVisual={() => {
-                        setPhotoUrl(null);
-                        setVisualMode(selectedCategory.defaultMockup ? 'mockup' : 'auto');
-                      }}
-                    />
-                  </div>
+                        }}
+                      />
+                    </div>
+                  )}
 
                   <hr className="my-5 border-slate-100" />
 
@@ -1136,6 +1388,8 @@ export default function App() {
                   format={format}
                   onFormatChange={setFormat}
                   photoUrl={effectivePhotoUrl}
+                  photoUrls={effectivePhotoUrls}
+                  photoLabels={photoLabels}
                   mockupId={effectiveMockupId}
                   dynamicVisual={visualMode === 'auto' ? dynamicVisual : null}
                   priceTag={priceTag}
@@ -1360,6 +1614,12 @@ export default function App() {
       />
 
       <AdminPanelModal open={showAdminModal} onClose={() => setShowAdminModal(false)} />
+
+      <QuickGuideModal
+        open={showGuideModal}
+        onClose={() => setShowGuideModal(false)}
+        t={t}
+      />
 
       <OfflineBanner t={t} />
     </div>
