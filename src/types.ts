@@ -116,8 +116,107 @@ export interface SocialCaptions {
   tiktok: string;
 }
 
+export type CurrencyCode = 'BHD' | 'AED' | 'SAR' | 'QAR' | 'OMR' | 'KWD' | 'INR' | 'USD';
+
+export const CURRENCIES: ReadonlyArray<CurrencyCode> = [
+  'BHD',
+  'AED',
+  'SAR',
+  'QAR',
+  'OMR',
+  'KWD',
+  'INR',
+  'USD',
+];
+
+export type TemplateId =
+  | 'royal-gold'
+  | 'botanical-glow'
+  | 'modern-sale'
+  | 'studio-minimal'
+  | 'velvet-neon'
+  | 'festive-celebration';
+
+export type MockupId =
+  | 'perfume-bottle'
+  | 'hair-oil'
+  | 'shampoo'
+  | 'soap-bar'
+  | 'cream-jar'
+  | 'coffee-pouch'
+  | 'honey-jar'
+  | 'gift-box';
+
+export type YouTubeCornerBadge = '' | 'NEW' | 'MUST WATCH' | 'LIVE' | '100% FREE' | 'EPISODE';
+
+export const YOUTUBE_CORNER_BADGES: ReadonlyArray<Exclude<YouTubeCornerBadge, ''>> = [
+  'NEW',
+  'MUST WATCH',
+  'LIVE',
+  '100% FREE',
+  'EPISODE',
+];
+
+export interface PriceTagInfo {
+  enabled: boolean;
+  currency: CurrencyCode;
+  oldPrice: string;
+  offerPrice: string;
+}
+
+export type VisualMotif =
+  | 'luxury-bottle'
+  | 'jewelry-ring'
+  | 'tech-device'
+  | 'coffee-cup'
+  | 'food-platter'
+  | 'medical-cross'
+  | 'cosmetic-jar'
+  | 'gift-box'
+  | 'fashion-tag'
+  | 'travel-globe'
+  | 'auto-shine'
+  | 'fitness-bell'
+  | 'shopping-bag'
+  | 'book-pen'
+  | 'bakery-cake'
+  | 'grocery-basket'
+  | 'dental-tooth'
+  | 'lab-flask'
+  | 'hotel-key'
+  | 'flower-bloom'
+  | 'eyewear'
+  | 'home-key';
+
+export interface DynamicVisualSpec {
+  id: string;
+  styleName: string;
+  motif: VisualMotif;
+  labelSubtitle: string;
+  lightingAngle: 'left' | 'right' | 'top';
+  palette: {
+    bgStart: string;
+    bgEnd: string;
+    pedestal: string;
+    accent: string;
+    labelBg: string;
+    labelInk: string;
+  };
+}
+
+export interface BusinessIdea {
+  id: string;
+  title: string;
+  tag: string;
+  dialogue: string;
+  hook: string;
+  accentColor: string;
+  suggestedMockup?: MockupId;
+}
+
 export interface YouTubeMeta {
   title: string;
+  titleVariations?: string[];
   description: string;
   hashtags: string[];
 }
@@ -127,10 +226,16 @@ export interface GeneratedPoster {
   createdAt: string;
   language: Language;
   offerInput: string;
+  businessType?: string;
+  productName?: string;
   shopName: string;
   phone: string;
   location?: string;
   brandColor?: string;
+  templateId?: TemplateId;
+  mockupId?: MockupId | null;
+  dynamicVisual?: DynamicVisualSpec | null;
+  priceTag?: PriceTagInfo;
   design: PosterDesignSpec;
   poster: PosterCopy;
   captions: SocialCaptions;

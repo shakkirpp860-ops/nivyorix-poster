@@ -7,10 +7,22 @@ import {
   Image as ImageIcon,
   MessageCircle,
   RefreshCw,
+  SunMedium,
   Youtube,
 } from 'lucide-react';
-import type { GeneratedPoster, PosterFormat, YouTubeMeta } from '../types';
+import { YOUTUBE_CORNER_BADGES } from '../types';
+import type {
+  DynamicVisualSpec,
+  GeneratedPoster,
+  MockupId,
+  PosterFormat,
+  PriceTagInfo,
+  TemplateId,
+  YouTubeCornerBadge,
+  YouTubeMeta,
+} from '../types';
 import { exportPosterPngBlob, renderPosterToCanvas } from '../lib/posterCanvas';
+import { POSTER_TEMPLATES } from '../lib/templates';
 import type { UIStrings } from '../lib/i18n';
 
 interface PosterPreviewPanelProps {
@@ -18,10 +30,14 @@ interface PosterPreviewPanelProps {
   format: PosterFormat;
   onFormatChange: (format: PosterFormat) => void;
   photoUrl: string | null;
+  mockupId: MockupId | null;
+  dynamicVisual: DynamicVisualSpec | null;
+  priceTag: PriceTagInfo;
   logoUrl: string | null;
   isPro: boolean;
   isRedesigning: boolean;
   onNewDesign: () => void;
+  onSelectTemplate: (templateId: TemplateId) => void;
   onYoutubeSeoUpdated: (meta: YouTubeMeta) => void;
   t: UIStrings;
 }
@@ -31,10 +47,14 @@ export function PosterPreviewPanel({
   format,
   onFormatChange,
   photoUrl,
+  mockupId,
+  dynamicVisual,
+  priceTag,
   logoUrl,
   isPro,
   isRedesigning,
   onNewDesign,
+  onSelectTemplate,
   onYoutubeSeoUpdated,
   t,
 }: PosterPreviewPanelProps) {
@@ -46,6 +66,8 @@ export function PosterPreviewPanel({
   const [generatingSeo, setGeneratingSeo] = useState(false);
   const [seoError, setSeoError] = useState<string | null>(null);
   const [whatsappToast, setWhatsappToast] = useState<string | null>(null);
+  const [ytCornerBadge, setYtCornerBadge] = useState<YouTubeCornerBadge>('');
+  const [ytSpotlightGlow, setYtSpotlightGlow] = useState(true);
 
   useEffect(() => {
     return () => {
@@ -63,8 +85,24 @@ export function PosterPreviewPanel({
       photoUrl,
       logoUrl,
       isPro,
+      mockupId,
+      dynamicVisual,
+      priceTag,
+      ytCornerBadge,
+      ytSpotlightGlow,
     });
-  }, [poster, format, photoUrl, logoUrl, isPro]);
+  }, [
+    poster,
+    format,
+    photoUrl,
+    logoUrl,
+    isPro,
+    mockupId,
+    dynamicVisual,
+    priceTag,
+    ytCornerBadge,
+    ytSpotlightGlow,
+  ]);
 
   const showWhatsappToast = (msg: string) => {
     setWhatsappToast(msg);
@@ -109,6 +147,11 @@ export function PosterPreviewPanel({
         photoUrl,
         logoUrl,
         isPro,
+        mockupId,
+        dynamicVisual,
+        priceTag,
+        ytCornerBadge,
+        ytSpotlightGlow,
       });
       if (!blob) return;
       triggerBlobDownload(blob, targetFormat, poster.design.themeName);
@@ -186,6 +229,11 @@ export function PosterPreviewPanel({
         photoUrl,
         logoUrl,
         isPro,
+        mockupId,
+        dynamicVisual,
+        priceTag,
+        ytCornerBadge,
+        ytSpotlightGlow,
       });
     } catch {
       blob = null;
@@ -363,6 +411,87 @@ export function PosterPreviewPanel({
           <span className="tabular-nums">{dimsLabel}</span>
         </p>
 
+        {/* One-Tap 6-Template Switcher directly on the preview */}
+        <div className="mt-4">
+          <p className="mb-2 text-[11px] font-semibold text-slate-500">
+            One-tap template style switcher
+          </p>
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+            {POSTER_TEMPLATES.map((tpl) => {
+              const active = poster.templateId === tpl.id;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => onSelectTemplate(tpl.id)}
+                  className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[11px] font-semibold transition-all ${
+                    active
+                      ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
+                  }`}
+                >
+                  <span
+                    className="h-2.5 w-6 rounded-full"
+                    style={{ backgroundColor: tpl.swatch }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate w-full text-center">{tpl.shortName}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* YouTube Creator Kit — Corner Badge & Subject Spotlight Glow */}
+        {format === 'youtube' && (
+          <div className="mt-4 space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">
+                YouTube Thumbnail Corner Badge
+              </span>
+              <button
+                type="button"
+                onClick={() => setYtSpotlightGlow((prev) => !prev)}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  ytSpotlightGlow
+                    ? 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
+                    : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <SunMedium className="h-3.5 w-3.5 shrink-0" />
+                <span>Spotlight Glow {ytSpotlightGlow ? 'On' : 'Off'}</span>
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setYtCornerBadge('')}
+                className={`min-h-[34px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  ytCornerBadge === ''
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                None
+              </button>
+              {YOUTUBE_CORNER_BADGES.map((badge) => (
+                <button
+                  key={badge}
+                  type="button"
+                  onClick={() => setYtCornerBadge(badge)}
+                  className={`min-h-[34px] rounded-lg px-2.5 text-xs font-bold whitespace-nowrap transition-colors ${
+                    ytCornerBadge === badge
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {badge}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Primary Export Actions */}
         <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <button
@@ -502,33 +631,46 @@ export function PosterPreviewPanel({
             </div>
           ) : (
             <div className="mt-4 space-y-4">
-              {/* Video Title */}
-              <div className="rounded-2xl bg-slate-50 p-4">
+              {/* 3 High-CTR YouTube Title Variations */}
+              <div className="rounded-2xl bg-slate-50 p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-500">
-                    {t.youtubeTitleLabel} · <span className="tabular-nums">{yt.title.length}/100</span>
+                    {t.youtubeTitleLabel}s · High-CTR Variations
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy('yt-title', yt.title)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-rose-600"
-                  >
-                    {copiedKey === 'yt-title' ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
-                        <span className="text-emerald-700">{t.copied}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>{t.copyCaption}</span>
-                      </>
-                    )}
-                  </button>
                 </div>
-                <p className="mt-1.5 text-sm font-bold leading-snug text-slate-900">
-                  {yt.title}
-                </p>
+                {(yt.titleVariations && yt.titleVariations.length > 0
+                  ? yt.titleVariations
+                  : [yt.title]
+                ).map((titleOption, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-start justify-between gap-3 rounded-xl bg-white p-3 ring-1 ring-slate-200/70"
+                  >
+                    <p className="text-sm font-bold leading-snug text-slate-900">
+                      <span className="me-1.5 text-xs font-semibold text-slate-400 tabular-nums">
+                        {idx + 1}.
+                      </span>
+                      {titleOption}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(`yt-title-${idx}`, titleOption)}
+                      className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+                    >
+                      {copiedKey === `yt-title-${idx}` ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          <span className="text-emerald-700">{t.copied}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>{t.copyCaption}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ))}
               </div>
 
               {/* Description */}

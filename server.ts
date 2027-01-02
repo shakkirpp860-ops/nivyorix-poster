@@ -521,6 +521,246 @@ app.get('/api/youtube-trends', async (req: Request, res: Response) => {
   }
 });
 
+// In-memory cache for business-specific promotional ad dialogues
+const businessIdeasCache = new Map<string, { timestamp: number; ideas: unknown[] }>();
+
+const VALID_MOCKUP_IDS = [
+  'perfume-bottle',
+  'hair-oil',
+  'shampoo',
+  'soap-bar',
+  'cream-jar',
+  'coffee-pouch',
+  'honey-jar',
+  'gift-box',
+] as const;
+
+const VALID_VISUAL_MOTIFS = [
+  'luxury-bottle',
+  'jewelry-ring',
+  'tech-device',
+  'coffee-cup',
+  'food-platter',
+  'medical-cross',
+  'cosmetic-jar',
+  'gift-box',
+  'fashion-tag',
+  'travel-globe',
+  'auto-shine',
+  'fitness-bell',
+  'shopping-bag',
+  'book-pen',
+  'bakery-cake',
+  'grocery-basket',
+  'dental-tooth',
+  'lab-flask',
+  'hotel-key',
+  'flower-bloom',
+  'eyewear',
+  'home-key',
+] as const;
+
+const VALID_CURRENCIES_SERVER = ['BHD', 'AED', 'SAR', 'QAR', 'OMR', 'KWD', 'INR', 'USD'] as const;
+
+// Auto-fetch 4 fresh trending promotional ad dialogues for the selected Business Type
+app.get('/api/business-ideas', async (req: Request, res: Response) => {
+  const category = cleanText(req.query.category, 60) || 'perfume-oud';
+  const categoryLabel = cleanText(req.query.categoryLabel, 80) || 'Local Shop';
+  const productName = cleanText(req.query.productName, 80);
+  const lang = normalizeLang(req.query.lang);
+  const forceRefresh = req.query.refresh === 'true';
+  const dateStr = new Date().toISOString().slice(0, 10);
+
+  const cacheKey = `${dateStr}:${category}:${lang}:${productName.toLowerCase()}`;
+  if (!forceRefresh) {
+    const cached = businessIdeasCache.get(cacheKey);
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      res.json({ category, language: lang, ideas: cached.ideas });
+      return;
+    }
+  }
+
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.',
+    });
+    return;
+  }
+
+  try {
+    const nonce = forceRefresh ? `Shuffle variation #${crypto.randomInt(1000, 9999)}.` : '';
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      store: false,
+      system_instruction:
+        'You are a high-converting retail ad copywriter specializing in fast, thumb-stopping social media promotions for local businesses across the Middle East, India, and globally. Never invent fake prices or phone numbers.',
+      input: [
+        `Business Category: "${categoryLabel}"`,
+        productName ? `Featured Product / Service: "${productName}"` : '',
+        `Target Language for ALL text fields: ${LANG_LABEL[lang]}`,
+        nonce,
+        'Generate 4 distinct, fresh, high-converting promotional ad dialogues tailored specifically to this business type (e.g., Weekend Flash Deal, New Arrival Spotlight, Customer Favorite, Bundle / Family Offer).',
+        'For each item return: title (2-4 words), tag (1-2 words like "Flash Deal" or "New Launch"), dialogue (1 punchy, ready-to-post promotional ad offer of 8-16 words that users can turn into a poster in 1 tap), hook (short 5-9 word benefit line), accentColor (vibrant 6-digit hex), and suggestedMockup (one of: perfume-bottle, hair-oil, shampoo, soap-bar, cream-jar, coffee-pouch, honey-jar, gift-box — pick the closest match or gift-box).',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            ideas: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string' },
+                  tag: { type: 'string' },
+                  dialogue: { type: 'string' },
+                  hook: { type: 'string' },
+                  accentColor: { type: 'string' },
+                  suggestedMockup: { type: 'string' },
+                },
+                required: ['title', 'tag', 'dialogue', 'hook', 'accentColor'],
+              },
+            },
+          },
+          required: ['ideas'],
+        },
+      },
+    });
+
+    const parsed = parseJsonSafe(interaction.output_text);
+    const rawIdeas = Array.isArray(parsed?.ideas) ? parsed.ideas : [];
+    const defaultAccents = ['#D97706', '#E11D48', '#059669', '#0284C7'];
+
+    const ideas = rawIdeas.slice(0, 4).map((item, idx) => {
+      const obj = (item || {}) as Record<string, unknown>;
+      const rawMockup = cleanText(obj.suggestedMockup, 30);
+      return {
+        id: `biz-${category}-${lang}-${idx}-${Date.now()}`,
+        title: cleanText(obj.title, 60) || `Promo ${idx + 1}`,
+        tag: cleanText(obj.tag, 24) || 'Trending',
+        dialogue: cleanText(obj.dialogue, 180),
+        hook: cleanText(obj.hook, 110),
+        accentColor: isHexColor(obj.accentColor)
+          ? obj.accentColor
+          : defaultAccents[idx % defaultAccents.length],
+        suggestedMockup: (VALID_MOCKUP_IDS as readonly string[]).includes(rawMockup)
+          ? rawMockup
+          : undefined,
+      };
+    });
+
+    if (ideas.length === 0) {
+      throw new Error('Could not parse business ad ideas from AI response.');
+    }
+
+    businessIdeasCache.set(cacheKey, { timestamp: Date.now(), ideas });
+    res.json({ category, language: lang, ideas });
+  } catch (err) {
+    const info = extractGeminiError(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+// Auto-Updating Trending Product Visual generator (powered by gemini-3.5-flash-lite)
+app.post('/api/product-visual', async (req: Request, res: Response) => {
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as Record<string, unknown>;
+  const categoryLabel = cleanText(body.categoryLabel, 80) || 'Local Shop';
+  const productName = cleanText(body.productName, 80);
+  const shopName = cleanText(body.shopName, 80);
+  const brandColor = isHexColor(body.brandColor) ? body.brandColor : '';
+  const defaultMotif = cleanText(body.defaultMotif, 30);
+  const seed = Number.isFinite(Number(body.seed)) ? Number(body.seed) : crypto.randomInt(1, 99999);
+  const previousStyle = cleanText(body.previousStyle, 60);
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      store: false,
+      system_instruction:
+        'You are a commercial studio product art director. Design a fresh, ultra-modern, high-contrast studio product visual stage (pedestal, backdrop gradient, lighting direction, product emblem motif, and packaging label colors) tailored to any retail or service business.',
+      input: [
+        `Business Category: "${categoryLabel}"`,
+        productName ? `Product / Service Name: "${productName}"` : '',
+        shopName ? `Brand / Shop Name: "${shopName}"` : '',
+        brandColor ? `Preferred Accent Color: "${brandColor}"` : '',
+        defaultMotif ? `Suggested motif: "${defaultMotif}"` : '',
+        previousStyle ? `Do NOT repeat previous style "${previousStyle}".` : '',
+        `Creative seed: ${seed}`,
+        `Allowed motifs: ${VALID_VISUAL_MOTIFS.join(', ')}.`,
+        'Allowed lightingAngle: left, right, top.',
+        'Ensure strong contrast between labelBg and labelInk, and between bgStart/bgEnd and accent.',
+        'Keep styleName 2-4 words (e.g. "Warm Travertine Gold") and labelSubtitle 2-3 short uppercase words (e.g. "SIGNATURE BLEND" or "CARE PACKAGE").',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            styleName: { type: 'string' },
+            motif: { type: 'string' },
+            labelSubtitle: { type: 'string' },
+            lightingAngle: { type: 'string' },
+            palette: {
+              type: 'object',
+              properties: {
+                bgStart: { type: 'string' },
+                bgEnd: { type: 'string' },
+                pedestal: { type: 'string' },
+                accent: { type: 'string' },
+                labelBg: { type: 'string' },
+                labelInk: { type: 'string' },
+              },
+              required: ['bgStart', 'bgEnd', 'pedestal', 'accent', 'labelBg', 'labelInk'],
+            },
+          },
+          required: ['styleName', 'motif', 'labelSubtitle', 'lightingAngle', 'palette'],
+        },
+      },
+    });
+
+    const parsed = parseJsonSafe(interaction.output_text);
+    const pal = (parsed?.palette || {}) as Record<string, unknown>;
+    const angleRaw = cleanText(parsed?.lightingAngle, 10);
+    const lightingAngle: 'left' | 'right' | 'top' =
+      angleRaw === 'left' || angleRaw === 'right' ? angleRaw : 'top';
+
+    const visual = {
+      id: `vis_${Date.now()}_${crypto.randomInt(100, 999)}`,
+      styleName: cleanText(parsed?.styleName, 48) || 'Studio Signature Stage',
+      motif: pickOne(VALID_VISUAL_MOTIFS, parsed?.motif ?? defaultMotif, seed),
+      labelSubtitle: cleanText(parsed?.labelSubtitle, 32) || 'FEATURED EDITION',
+      lightingAngle,
+      palette: {
+        bgStart: isHexColor(pal.bgStart) ? pal.bgStart : '#F5F0E8',
+        bgEnd: isHexColor(pal.bgEnd) ? pal.bgEnd : '#D8CCB8',
+        pedestal: isHexColor(pal.pedestal) ? pal.pedestal : '#E7E0D5',
+        accent: brandColor || (isHexColor(pal.accent) ? pal.accent : '#B45309'),
+        labelBg: isHexColor(pal.labelBg) ? pal.labelBg : '#FAF7F2',
+        labelInk: isHexColor(pal.labelInk) ? pal.labelInk : '#1C1917',
+      },
+    };
+
+    res.json({ visual });
+  } catch (err) {
+    const info = extractGeminiError(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
 // Generate dynamic poster design + copy + multi-platform captions
 app.post('/api/generate', async (req: Request, res: Response) => {
   if (!process.env.GEMINI_API_KEY) {
@@ -532,10 +772,26 @@ app.post('/api/generate', async (req: Request, res: Response) => {
 
   const body = (req.body || {}) as Record<string, unknown>;
   const offerText = cleanText(body.offerText, 240);
+  const businessType = cleanText(body.businessType, 80);
+  const productName = cleanText(body.productName, 80);
   const shopName = cleanText(body.shopName, 80);
   const phone = cleanText(body.phone, 40);
   const location = cleanText(body.location, 80);
   const brandColor = isHexColor(body.brandColor) ? body.brandColor : '';
+  const templateId = cleanText(body.templateId, 32);
+  const mockupIdRaw = cleanText(body.mockupId, 32);
+  const mockupId = (VALID_MOCKUP_IDS as readonly string[]).includes(mockupIdRaw)
+    ? mockupIdRaw
+    : null;
+  const rawPrice = (body.priceTag || {}) as Record<string, unknown>;
+  const priceTag = rawPrice.enabled
+    ? {
+        enabled: true,
+        currency: pickOne(VALID_CURRENCIES_SERVER, rawPrice.currency, 0),
+        oldPrice: cleanText(rawPrice.oldPrice, 20),
+        offerPrice: cleanText(rawPrice.offerPrice, 20),
+      }
+    : undefined;
   const language = normalizeLang(body.language);
   const mode = cleanText(body.mode, 20) || 'create'; // 'create' | 'redesign' | 'surprise'
   const formatRaw = cleanText(body.format, 12);
@@ -554,7 +810,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
   const effectiveOffer =
     offerText.length >= 2
       ? offerText
-      : 'Trending Daily Special Offer — Surprise Best-Seller Promotion';
+      : `Trending Daily Special Offer${businessType ? ` for ${businessType}` : ''}${productName ? ` — ${productName}` : ''}`;
 
   const avoidLine = previousThemeName
     ? `IMPORTANT: Do NOT reuse the previous visual theme "${previousThemeName}". Pick a completely different color palette, layoutStyle, decorStyle, and fontPair for fresh visual variety.`
@@ -575,9 +831,14 @@ app.post('/api/generate', async (req: Request, res: Response) => {
         'You are an award-winning retail graphic designer and social media copywriter. You produce structured visual design systems (guaranteed high WCAG contrast between primaryText and bgStart/bgMid/bgEnd, rich modern palettes — avoid boring generic purple unless suited to luxury fragrance) and catchy captions for Instagram, WhatsApp Status, and TikTok. Never invent fake prices or phone numbers not provided.',
       input: [
         `Offer / Product: "${effectiveOffer}"`,
-        shopName ? `Shop Name: "${shopName}"` : 'Shop Name: (not specified)',
+        businessType ? `Business Category: "${businessType}"` : '',
+        productName ? `Product / Service Name: "${productName}"` : '',
+        shopName ? `Shop / Brand Name: "${shopName}"` : 'Shop Name: (not specified)',
         phone ? `Phone/WhatsApp: "${phone}"` : 'Phone/WhatsApp: (not specified)',
         location ? `Shop Location: "${location}"` : '',
+        priceTag?.offerPrice
+          ? `Price Tag: ${priceTag.oldPrice ? `was ${priceTag.currency} ${priceTag.oldPrice}, ` : ''}now ${priceTag.currency} ${priceTag.offerPrice}`
+          : '',
         brandColor
           ? `Preferred Brand Accent Color: "${brandColor}" — use this exact hex as palette.accent (or very closely harmonious) and ensure high-contrast accentText.`
           : '',
@@ -596,7 +857,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
         'Allowed decorStyle: geometric-arcs, confetti-burst, botanical-lines, luxury-frame, radial-rays, grid-dots, floating-orbs, corner-brackets.',
         'Allowed frameStyle: arch, rounded-card, circle-spotlight, polaroid, full-bleed-overlay.',
         'Keep headline punchy (2-6 words), kicker short (2-4 words), subheadline 5-12 words, badgeText very short (1-3 words like "20% OFF" or "NEW"), ctaText 2-4 words.',
-        'Also generate a high-CTR SEO-friendly YouTube package: youtube.title (50-70 chars, curiosity/benefit hook with search keywords), youtube.description (engaging 2-3 short paragraphs with call-to-action and shop contact if provided, zero fabricated details), and youtube.hashtags (array of 8-12 concise trending #hashtags relevant to the product/offer/language).',
+        'Also generate a high-CTR SEO-friendly YouTube package: youtube.title (50-70 chars, curiosity/benefit hook with search keywords), youtube.titleVariations (array of 3 distinct high-CTR clickable YouTube video titles 45-70 chars each), youtube.description (engaging 2-3 short paragraphs with call-to-action and shop contact if provided, zero fabricated details), and youtube.hashtags (array of 8-12 concise trending #hashtags relevant to the product/offer/language).',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -679,13 +940,17 @@ app.post('/api/generate', async (req: Request, res: Response) => {
               type: 'object',
               properties: {
                 title: { type: 'string' },
+                titleVariations: {
+                  type: 'array',
+                  items: { type: 'string' },
+                },
                 description: { type: 'string' },
                 hashtags: {
                   type: 'array',
                   items: { type: 'string' },
                 },
               },
-              required: ['title', 'description', 'hashtags'],
+              required: ['title', 'titleVariations', 'description', 'hashtags'],
             },
           },
           required: ['design', 'poster', 'captions', 'youtube'],
@@ -709,16 +974,27 @@ app.post('/api/generate', async (req: Request, res: Response) => {
       .filter(Boolean)
       .map((tag) => (tag.startsWith('#') ? tag : `#${tag}`))
       .slice(0, 15);
+    const titleVariations = (
+      Array.isArray(rawYoutube.titleVariations) ? rawYoutube.titleVariations : []
+    )
+      .map((t) => cleanText(t, 100))
+      .filter(Boolean)
+      .slice(0, 3);
 
     const result = {
       id: `poster_${Date.now()}_${crypto.randomInt(100, 999)}`,
       createdAt: new Date().toISOString(),
       language,
       offerInput: effectiveOffer,
+      businessType: businessType || undefined,
+      productName: productName || undefined,
       shopName,
       phone,
       location,
       brandColor: brandColor || undefined,
+      templateId: templateId || undefined,
+      mockupId,
+      priceTag,
       design: {
         themeName: cleanText(rawDesign.themeName, 60) || 'Studio Signature',
         layoutStyle: pickOne(VALID_LAYOUTS, rawDesign.layoutStyle, seed),
@@ -753,7 +1029,15 @@ app.post('/api/generate', async (req: Request, res: Response) => {
         tiktok: cleanText(rawCaptions.tiktok, 800) || effectiveOffer,
       },
       youtube: {
-        title: cleanText(rawYoutube.title, 100) || cleanText(rawPoster.headline, 100) || effectiveOffer.slice(0, 70),
+        title:
+          cleanText(rawYoutube.title, 100) ||
+          titleVariations[0] ||
+          cleanText(rawPoster.headline, 100) ||
+          effectiveOffer.slice(0, 70),
+        titleVariations:
+          titleVariations.length > 0
+            ? titleVariations
+            : [cleanText(rawYoutube.title, 100) || effectiveOffer.slice(0, 70)],
         description: cleanText(rawYoutube.description, 2000) || effectiveOffer,
         hashtags,
       },
@@ -802,7 +1086,7 @@ app.post('/api/youtube-seo', async (req: Request, res: Response) => {
         phone ? `Contact / WhatsApp: "${phone}"` : '',
         location ? `Location: "${location}"` : '',
         `Target Language for ALL output fields: ${LANG_LABEL[language]}`,
-        'Return an SEO-friendly YouTube Video Title (50-70 characters, punchy and clickable), an engaging Description (2-3 short paragraphs with CTA and contact details if given), and 8-12 trending #hashtags.',
+        'Return an SEO-friendly YouTube Video Title (50-70 characters, punchy and clickable), titleVariations (array of 3 distinct high-CTR clickable YouTube video title variations 45-70 chars each), an engaging Description (2-3 short paragraphs with CTA and contact details if given), and 8-12 trending #hashtags.',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -813,13 +1097,17 @@ app.post('/api/youtube-seo', async (req: Request, res: Response) => {
           type: 'object',
           properties: {
             title: { type: 'string' },
+            titleVariations: {
+              type: 'array',
+              items: { type: 'string' },
+            },
             description: { type: 'string' },
             hashtags: {
               type: 'array',
               items: { type: 'string' },
             },
           },
-          required: ['title', 'description', 'hashtags'],
+          required: ['title', 'titleVariations', 'description', 'hashtags'],
         },
       },
     });
@@ -834,10 +1122,20 @@ app.post('/api/youtube-seo', async (req: Request, res: Response) => {
       .filter(Boolean)
       .map((tag) => (tag.startsWith('#') ? tag : `#${tag}`))
       .slice(0, 15);
+    const titleVariations = (
+      Array.isArray(parsed.titleVariations) ? parsed.titleVariations : []
+    )
+      .map((t) => cleanText(t, 100))
+      .filter(Boolean)
+      .slice(0, 3);
 
     res.json({
       youtube: {
-        title: cleanText(parsed.title, 100) || topic.slice(0, 70),
+        title: cleanText(parsed.title, 100) || titleVariations[0] || topic.slice(0, 70),
+        titleVariations:
+          titleVariations.length > 0
+            ? titleVariations
+            : [cleanText(parsed.title, 100) || topic.slice(0, 70)],
         description: cleanText(parsed.description, 2000) || topic,
         hashtags,
       },

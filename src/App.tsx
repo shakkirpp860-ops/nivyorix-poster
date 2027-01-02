@@ -1,31 +1,42 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
+  ChevronDown,
   Crown,
-  ImagePlus,
   KeyRound,
   Lightbulb,
   Lock,
   Plus,
   Shuffle,
   Sparkles,
+  Tag,
   Trash2,
   Upload,
   Wand2,
   X,
 } from 'lucide-react';
+import { CURRENCIES } from './types';
 import type {
+  BusinessIdea,
+  CurrencyCode,
   DailyIdea,
+  DynamicVisualSpec,
   GeneratedPoster,
   Language,
   LicenseInfo,
+  MockupId,
   PosterFormat,
+  PriceTagInfo,
   QuotaState,
   SavedPosterEntry,
+  TemplateId,
   YouTubeMeta,
   YouTubeTrendIdea,
 } from './types';
 import { STRINGS } from './lib/i18n';
+import { findBusinessCategory } from './lib/businessCategories';
+import { findMockup } from './lib/mockups';
+import { findTemplate } from './lib/templates';
 import {
   consumeOneQuota,
   deleteSavedPoster,
@@ -50,18 +61,42 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineBanner } from './components/OfflineBanner';
 import { LanguageDropdown } from './components/LanguageDropdown';
 import { BrandKitCard } from './components/BrandKitCard';
+import { BusinessTypeSelector } from './components/BusinessTypeSelector';
+import { BusinessIdeasPanel } from './components/BusinessIdeasPanel';
+import {
+  ProductVisualPicker,
+  type VisualSourceMode,
+} from './components/ProductVisualPicker';
 
 type ActiveTab = 'create' | 'ideas' | 'saved';
-
-const SAMPLE_PERFUME_URL = '/src/assets/images/sample_perfume_product_1798634426635.jpg';
-const SAMPLE_CAFE_URL = '/src/assets/images/sample_coffee_cup_1798634426240.jpg';
 
 export default function App() {
   const [language, setLanguage] = useState<Language>(() => loadLanguage());
   const [activeTab, setActiveTab] = useState<ActiveTab>('create');
 
   const initialProfile = loadShopProfile();
+  const initialCategory = findBusinessCategory(initialProfile.businessType);
+  const [businessType, setBusinessType] = useState(initialProfile.businessType);
+  const [customBusinessName, setCustomBusinessName] = useState(initialProfile.customBusinessName);
+  const [productName, setProductName] = useState(initialProfile.productName);
+
+  const [visualMode, setVisualMode] = useState<VisualSourceMode>(
+    initialCategory.defaultMockup ? 'mockup' : 'auto'
+  );
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [mockupId, setMockupId] = useState<MockupId | null>(initialCategory.defaultMockup);
+  const [dynamicVisual, setDynamicVisual] = useState<DynamicVisualSpec | null>(null);
+  const [dynamicVisualLoading, setDynamicVisualLoading] = useState(false);
+  const [dynamicVisualError, setDynamicVisualError] = useState<string | null>(null);
+
+  const [priceTagOpen, setPriceTagOpen] = useState(false);
+  const [priceTag, setPriceTag] = useState<PriceTagInfo>({
+    enabled: false,
+    currency: initialProfile.currency,
+    oldPrice: '',
+    offerPrice: '',
+  });
+
   const [offerText, setOfferText] = useState('');
   const [shopName, setShopName] = useState(initialProfile.shopName);
   const [phone, setPhone] = useState(initialProfile.phone);
@@ -75,6 +110,10 @@ export default function App() {
   const [savedPosters, setSavedPosters] = useState<SavedPosterEntry[]>(() => loadSavedPosters());
   const [currentPoster, setCurrentPoster] = useState<GeneratedPoster | null>(null);
   const [format, setFormat] = useState<PosterFormat>('post');
+
+  const [bizIdeas, setBizIdeas] = useState<BusinessIdea[]>([]);
+  const [bizIdeasLoading, setBizIdeasLoading] = useState(false);
+  const [bizIdeasError, setBizIdeasError] = useState<string | null>(null);
 
   const [ideas, setIdeas] = useState<DailyIdea[]>([]);
   const [ideasLoading, setIdeasLoading] = useState(false);
@@ -96,13 +135,17 @@ export default function App() {
   const [showProModal, setShowProModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
 
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const previewAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const t = STRINGS[language];
   const isPro = Boolean(license?.valid);
   const remainingFree = getRemainingFree(quota);
+  const selectedCategory = findBusinessCategory(businessType);
+  const categoryLabel =
+    businessType === 'other-custom' && customBusinessName.trim()
+      ? customBusinessName.trim()
+      : selectedCategory.label;
 
   // Sync HTML lang + dir for RTL languages (Arabic, Urdu)
   useEffect(() => {
@@ -111,7 +154,7 @@ export default function App() {
     saveLanguage(language);
   }, [language, t.dir]);
 
-  // Persist Brand Kit convenience fields locally
+  // Persist Brand Kit + Business & Product convenience fields locally
   useEffect(() => {
     saveShopProfile({
       shopName,
@@ -120,8 +163,23 @@ export default function App() {
       brandColor,
       useBrandColor,
       logoDataUrl: logoUrl,
+      businessType,
+      customBusinessName,
+      productName,
+      currency: priceTag.currency,
     });
-  }, [shopName, phone, location, brandColor, useBrandColor, logoUrl]);
+  }, [
+    shopName,
+    phone,
+    location,
+    brandColor,
+    useBrandColor,
+    logoUrl,
+    businessType,
+    customBusinessName,
+    productName,
+    priceTag.currency,
+  ]);
 
   // Re-verify stored license key on boot against server
   useEffect(() => {
@@ -203,25 +261,115 @@ export default function App() {
     []
   );
 
+  const fetchBusinessIdeas = useCallback(
+    async (
+      catId: string,
+      catLabel: string,
+      prodName: string,
+      lang: Language,
+      forceRefresh = false
+    ) => {
+      setBizIdeasLoading(true);
+      setBizIdeasError(null);
+      try {
+        const params = new URLSearchParams({
+          categoryId: catId,
+          categoryLabel: catLabel,
+          productName: prodName.trim(),
+          lang,
+          date: getTodayKey(),
+          ...(forceRefresh ? { refresh: 'true' } : {}),
+        });
+        const res = await fetch(`/api/business-ideas?${params.toString()}`);
+        const data = (await res.json()) as { ideas?: BusinessIdea[]; error?: string };
+        if (!res.ok) {
+          setBizIdeasError(data.error || 'Could not load ad ideas.');
+        } else {
+          setBizIdeas(data.ideas || []);
+        }
+      } catch {
+        setBizIdeasError('Could not load ad ideas. Check your connection.');
+      } finally {
+        setBizIdeasLoading(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    fetchBusinessIdeas(businessType, categoryLabel, productName, language, false);
+    // Refresh category-specific ad dialogues whenever business type or language changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [businessType, language, fetchBusinessIdeas]);
+
+  const fetchDynamicVisual = useCallback(
+    async (overrideCategoryLabel?: string, overrideMotif?: string) => {
+      setDynamicVisualLoading(true);
+      setDynamicVisualError(null);
+      try {
+        const res = await fetch('/api/product-visual', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            categoryLabel: overrideCategoryLabel || categoryLabel,
+            productName: productName.trim(),
+            shopName: shopName.trim(),
+            brandColor: useBrandColor ? brandColor : '',
+            defaultMotif: overrideMotif || selectedCategory.defaultMotif,
+            previousStyle: dynamicVisual?.styleName || '',
+            seed: Math.floor(Math.random() * 100000),
+          }),
+        });
+        const data = (await res.json()) as { visual?: DynamicVisualSpec; error?: string };
+        if (!res.ok || !data.visual) {
+          setDynamicVisualError(data.error || 'Could not refresh product visual.');
+          return;
+        }
+        setDynamicVisual(data.visual);
+      } catch {
+        setDynamicVisualError('Network error while generating visual.');
+      } finally {
+        setDynamicVisualLoading(false);
+      }
+    },
+    [
+      categoryLabel,
+      productName,
+      shopName,
+      useBrandColor,
+      brandColor,
+      selectedCategory.defaultMotif,
+      dynamicVisual?.styleName,
+    ]
+  );
+
+  const handleChangeBusinessType = (nextId: string) => {
+    const nextCat = findBusinessCategory(nextId);
+    setBusinessType(nextId);
+    if (visualMode !== 'upload') {
+      if (nextCat.defaultMockup) {
+        setMockupId(nextCat.defaultMockup);
+        setVisualMode('mockup');
+      } else {
+        setVisualMode('auto');
+        void fetchDynamicVisual(nextCat.label, nextCat.defaultMotif);
+      }
+    }
+  };
+
   useEffect(() => {
     if (format === 'youtube') {
       fetchYouTubeTrends(language, false);
     }
   }, [format, language, fetchYouTubeTrends]);
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPhotoUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
+  const effectiveMockupId: MockupId | null = visualMode === 'mockup' ? mockupId : null;
+  const effectivePhotoUrl: string | null =
+    visualMode === 'upload'
+      ? photoUrl
+      : visualMode === 'mockup'
+      ? findMockup(mockupId)?.imageUrl ?? null
+      : null;
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -274,17 +422,27 @@ export default function App() {
     }
   };
 
-  const runGeneration = async (mode: 'create' | 'redesign' | 'surprise') => {
+  const runGeneration = async (
+    mode: 'create' | 'redesign' | 'surprise',
+    overrideOfferText?: string,
+    overrideMockupId?: MockupId | null
+  ) => {
     if (!isPro && remainingFree <= 0 && mode !== 'redesign') {
       setShowProModal(true);
       setGenError(t.quotaExhausted);
       return;
     }
 
-    if (mode !== 'surprise' && offerText.trim().length < 2) {
+    const activeOffer = (overrideOfferText ?? offerText).trim();
+    if (mode !== 'surprise' && activeOffer.length < 2) {
       setGenError(t.offerPlaceholder);
       return;
     }
+
+    const resolvedMockup =
+      overrideMockupId !== undefined ? overrideMockupId : effectiveMockupId;
+    const resolvedHasPhoto =
+      overrideMockupId !== undefined ? Boolean(overrideMockupId) : Boolean(effectivePhotoUrl);
 
     setGenError(null);
     if (mode === 'redesign') {
@@ -298,11 +456,15 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          offerText: offerText.trim(),
+          offerText: activeOffer,
+          businessType: categoryLabel,
+          productName: productName.trim(),
           shopName: shopName.trim(),
           phone: phone.trim(),
           location: location.trim(),
           brandColor: useBrandColor ? brandColor : '',
+          mockupId: resolvedMockup,
+          priceTag: priceTag.enabled ? priceTag : undefined,
           language,
           format,
           styleHint:
@@ -310,7 +472,7 @@ export default function App() {
               ? `${selectedYtTrend.styleTag} — ${selectedYtTrend.recommendedFormatHint}`
               : '',
           mode,
-          hasPhoto: Boolean(photoUrl),
+          hasPhoto: resolvedHasPhoto,
           previousThemeName: currentPoster?.design.themeName || '',
           seed: Math.floor(Math.random() * 100000),
         }),
@@ -321,9 +483,18 @@ export default function App() {
         return;
       }
 
-      setCurrentPoster(data);
-      if (mode === 'surprise' && !offerText.trim()) {
-        setOfferText(data.poster.headline);
+      const enriched: GeneratedPoster = {
+        ...data,
+        businessType: categoryLabel,
+        productName: productName.trim(),
+        mockupId: resolvedMockup,
+        dynamicVisual: visualMode === 'auto' ? dynamicVisual : null,
+        priceTag: priceTag.enabled ? { ...priceTag } : undefined,
+      };
+
+      setCurrentPoster(enriched);
+      if (mode === 'surprise' && !activeOffer) {
+        setOfferText(enriched.poster.headline);
       }
 
       // Deduct quota for new creations (free tier)
@@ -334,8 +505,11 @@ export default function App() {
 
       // Save to history
       const entry: SavedPosterEntry = {
-        ...data,
-        photoDataUrl: photoUrl && photoUrl.length < 350000 ? photoUrl : undefined,
+        ...enriched,
+        photoDataUrl:
+          visualMode === 'upload' && photoUrl && photoUrl.length < 350000
+            ? photoUrl
+            : undefined,
       };
       setSavedPosters(savePosterEntry(entry));
       setActiveTab('create');
@@ -352,6 +526,56 @@ export default function App() {
       setIsGenerating(false);
       setIsRedesigning(false);
     }
+  };
+
+  const handleSelectTemplate = (templateId: TemplateId) => {
+    if (!currentPoster) return;
+    const tpl = findTemplate(templateId);
+    if (!tpl) return;
+    const updated: GeneratedPoster = {
+      ...currentPoster,
+      templateId,
+      design: {
+        ...currentPoster.design,
+        ...tpl.designOverride,
+        themeName: tpl.name,
+      },
+    };
+    setCurrentPoster(updated);
+    const entry: SavedPosterEntry = {
+      ...updated,
+      photoDataUrl:
+        visualMode === 'upload' && photoUrl && photoUrl.length < 350000
+          ? photoUrl
+          : undefined,
+    };
+    setSavedPosters(savePosterEntry(entry));
+  };
+
+  const handleFillBusinessIdea = (idea: BusinessIdea) => {
+    setOfferText(idea.dialogue);
+    if (idea.suggestedMockup && visualMode !== 'upload') {
+      setMockupId(idea.suggestedMockup);
+      setVisualMode('mockup');
+    }
+    setPolishAlternatives([]);
+    setPolishError(null);
+    setGenError(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOneTapCreateIdea = (idea: BusinessIdea) => {
+    setOfferText(idea.dialogue);
+    setPolishAlternatives([]);
+    setPolishError(null);
+    setGenError(null);
+    let nextMockup: MockupId | null | undefined = undefined;
+    if (idea.suggestedMockup && visualMode !== 'upload') {
+      setMockupId(idea.suggestedMockup);
+      setVisualMode('mockup');
+      nextMockup = idea.suggestedMockup;
+    }
+    void runGeneration('create', idea.dialogue, nextMockup);
   };
 
   const handleSelectIdea = (idea: DailyIdea) => {
@@ -376,10 +600,22 @@ export default function App() {
   const handleOpenSaved = (entry: SavedPosterEntry) => {
     setCurrentPoster(entry);
     setOfferText(entry.offerInput);
+    if (entry.productName !== undefined) setProductName(entry.productName);
+    if (entry.priceTag) {
+      setPriceTag(entry.priceTag);
+      setPriceTagOpen(entry.priceTag.enabled);
+    }
     setPolishAlternatives([]);
     setPolishError(null);
     if (entry.photoDataUrl) {
       setPhotoUrl(entry.photoDataUrl);
+      setVisualMode('upload');
+    } else if (entry.mockupId) {
+      setMockupId(entry.mockupId);
+      setVisualMode('mockup');
+    } else if (entry.dynamicVisual) {
+      setDynamicVisual(entry.dynamicVisual);
+      setVisualMode('auto');
     }
     setActiveTab('create');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -522,101 +758,96 @@ export default function App() {
                 />
 
                 <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-                  {/* Step 1: Upload Product Photo */}
+                  {/* Step 1: Select Business Type */}
                   <div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h2 className="text-sm font-bold text-slate-900">{t.step1Label}</h2>
-                      <span className="text-xs text-slate-400">{t.step1Hint}</span>
-                    </div>
-
-                    <input
-                      ref={photoInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handlePhotoUpload}
-                      className="hidden"
+                    <h2 className="mb-2.5 text-sm font-bold text-slate-900">
+                      1. Select Your Business Type
+                    </h2>
+                    <BusinessTypeSelector
+                      value={businessType}
+                      customValue={customBusinessName}
+                      onChange={handleChangeBusinessType}
+                      onCustomChange={setCustomBusinessName}
                     />
+                  </div>
 
-                    {photoUrl ? (
-                      <div className="mt-3 flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
-                        <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-slate-200">
-                          <img
-                            src={photoUrl}
-                            alt="Product"
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
-                          />
-                        </div>
-                        <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => photoInputRef.current?.click()}
-                            className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                          >
-                            {t.changePhoto}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPhotoUrl(null)}
-                            className="inline-flex min-h-[40px] items-center gap-1 rounded-xl px-3 text-xs font-semibold text-rose-600 hover:bg-rose-50"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                            <span>{t.removePhoto}</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => photoInputRef.current?.click()}
-                        className="mt-3 flex min-h-[96px] w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-5 text-sm font-semibold text-slate-700 transition-colors hover:border-rose-400 hover:bg-rose-50/40"
-                      >
-                        <ImagePlus className="h-6 w-6 text-rose-500" />
-                        <span>{t.uploadPhoto}</span>
-                      </button>
-                    )}
+                  <hr className="my-5 border-slate-100" />
 
-                    {/* Quick 1-tap sample photos */}
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-slate-500">{t.orTrySample}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPhotoUrl(SAMPLE_PERFUME_URL);
-                          if (!offerText) setOfferText('Weekend 20% Off on Arabic Perfume');
-                        }}
-                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-slate-300"
-                      >
-                        <img
-                          src={SAMPLE_PERFUME_URL}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          className="h-5 w-5 rounded object-cover"
-                        />
-                        <span>{t.samplePerfume}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPhotoUrl(SAMPLE_CAFE_URL);
-                          if (!offerText) setOfferText('Fresh Iced Latte & Croissant Combo');
-                        }}
-                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-slate-300"
-                      >
-                        <img
-                          src={SAMPLE_CAFE_URL}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          className="h-5 w-5 rounded object-cover"
-                        />
-                        <span>{t.sampleCafe}</span>
-                      </button>
+                  {/* Step 2: Brand / Shop Name & Optional Product Name (Auto-saved) */}
+                  <div className="space-y-3">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h2 className="text-sm font-bold text-slate-900">
+                        2. Brand / Shop Name
+                      </h2>
+                      <span className="text-[11px] font-medium text-emerald-700">
+                        Auto-saved locally
+                      </span>
+                    </div>
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        value={shopName}
+                        onChange={(e) => setShopName(e.target.value)}
+                        placeholder="Brand / Shop Name (bold on poster)"
+                        className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-rose-500 focus:bg-white focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={productName}
+                        onChange={(e) => setProductName(e.target.value)}
+                        placeholder="Product / Service (optional)"
+                        className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:bg-white focus:outline-none"
+                      />
                     </div>
                   </div>
 
                   <hr className="my-5 border-slate-100" />
 
-                  {/* Step 2: Offer + AI Copy Enhancer + Custom Shop Logo */}
+                  {/* Step 3: Product Visual / Mockups / Photo Upload */}
+                  <div>
+                    <div className="mb-2.5 flex items-baseline justify-between gap-2">
+                      <h2 className="text-sm font-bold text-slate-900">
+                        3. Product Visual
+                      </h2>
+                      <span className="text-xs text-slate-400">
+                        Mockup, Auto Visual, or Photo
+                      </span>
+                    </div>
+                    <ProductVisualPicker
+                      mode={visualMode}
+                      photoUrl={photoUrl}
+                      mockupId={mockupId}
+                      dynamicVisual={dynamicVisual}
+                      dynamicVisualLoading={dynamicVisualLoading}
+                      dynamicVisualError={dynamicVisualError}
+                      onUploadPhoto={(dataUrl) => {
+                        setPhotoUrl(dataUrl);
+                        setVisualMode('upload');
+                      }}
+                      onSelectMockup={(id) => {
+                        setMockupId(id);
+                        setVisualMode('mockup');
+                      }}
+                      onSelectAutoVisual={() => {
+                        setVisualMode('auto');
+                        if (!dynamicVisual) {
+                          void fetchDynamicVisual();
+                        }
+                      }}
+                      onRefreshDynamicVisual={() => {
+                        setVisualMode('auto');
+                        void fetchDynamicVisual();
+                      }}
+                      onClearVisual={() => {
+                        setPhotoUrl(null);
+                        setVisualMode(selectedCategory.defaultMockup ? 'mockup' : 'auto');
+                      }}
+                    />
+                  </div>
+
+                  <hr className="my-5 border-slate-100" />
+
+                  {/* Offer Copy + AI Copy Enhancer + Collapsible Price Tag + Logo */}
                   <div className="space-y-4">
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -693,6 +924,94 @@ export default function App() {
                           >
                             {t.clearStyleHint}
                           </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Collapsible Optional Price Tag (BHD, AED, SAR, QAR, OMR, KWD, INR, USD) */}
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50/70">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPriceTagOpen((prev) => {
+                            const next = !prev;
+                            if (next && !priceTag.enabled) {
+                              setPriceTag((p) => ({ ...p, enabled: true }));
+                            }
+                            return next;
+                          });
+                        }}
+                        className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-start text-xs font-bold text-slate-800 hover:text-slate-950"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Tag className="h-4 w-4 text-rose-500 shrink-0" />
+                          <span>+ Add Offer Price Tag (Optional)</span>
+                        </span>
+                        <ChevronDown
+                          className={`h-4 w-4 text-slate-400 transition-transform ${
+                            priceTagOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {priceTagOpen && (
+                        <div className="space-y-3 border-t border-slate-200/70 px-3.5 py-3">
+                          <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={priceTag.enabled}
+                              onChange={(e) =>
+                                setPriceTag((p) => ({ ...p, enabled: e.target.checked }))
+                              }
+                              className="h-4 w-4 rounded accent-rose-600"
+                            />
+                            <span>Show strikethrough price badge on poster</span>
+                          </label>
+                          <div className="grid grid-cols-3 gap-2">
+                            <select
+                              aria-label="Currency"
+                              value={priceTag.currency}
+                              onChange={(e) =>
+                                setPriceTag((p) => ({
+                                  ...p,
+                                  currency: e.target.value as CurrencyCode,
+                                }))
+                              }
+                              className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-rose-500 focus:outline-none"
+                            >
+                              {CURRENCIES.map((cur) => (
+                                <option key={cur} value={cur}>
+                                  {cur}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={priceTag.oldPrice}
+                              onChange={(e) =>
+                                setPriceTag((p) => ({
+                                  ...p,
+                                  oldPrice: e.target.value,
+                                  enabled: true,
+                                }))
+                              }
+                              placeholder="Old Price"
+                              className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:outline-none tabular-nums"
+                            />
+                            <input
+                              type="text"
+                              value={priceTag.offerPrice}
+                              onChange={(e) =>
+                                setPriceTag((p) => ({
+                                  ...p,
+                                  offerPrice: e.target.value,
+                                  enabled: true,
+                                }))
+                              }
+                              placeholder="Offer Price"
+                              className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-rose-700 placeholder:font-normal placeholder:text-slate-400 focus:border-rose-500 focus:outline-none tabular-nums"
+                            />
+                          </div>
                         </div>
                       )}
                     </div>
@@ -816,16 +1135,34 @@ export default function App() {
                   poster={currentPoster}
                   format={format}
                   onFormatChange={setFormat}
-                  photoUrl={photoUrl}
+                  photoUrl={effectivePhotoUrl}
+                  mockupId={effectiveMockupId}
+                  dynamicVisual={visualMode === 'auto' ? dynamicVisual : null}
+                  priceTag={priceTag}
                   logoUrl={logoUrl}
                   isPro={isPro}
                   isRedesigning={isRedesigning}
                   onNewDesign={() => runGeneration('redesign')}
+                  onSelectTemplate={handleSelectTemplate}
                   onYoutubeSeoUpdated={handleYoutubeSeoUpdated}
                   t={t}
                 />
               </div>
             </div>
+
+            {/* Category-Specific Instant 1-Tap Ad Ideas */}
+            <BusinessIdeasPanel
+              categoryLabel={categoryLabel}
+              ideas={bizIdeas}
+              loading={bizIdeasLoading}
+              error={bizIdeasError}
+              disabled={isGenerating || isRedesigning}
+              onRefresh={() =>
+                fetchBusinessIdeas(businessType, categoryLabel, productName, language, true)
+              }
+              onFillText={handleFillBusinessIdea}
+              onOneTapCreate={handleOneTapCreateIdea}
+            />
 
             {/* Automatic Daily Trending YouTube Styles when YouTube Thumbnail mode is active */}
             {format === 'youtube' && (
@@ -950,6 +1287,14 @@ export default function App() {
           </section>
         )}
       </main>
+
+      {/* Subtle Agency Branding Footer */}
+      <footer className="mx-auto mt-10 max-w-6xl px-4 pb-4 text-center sm:px-6">
+        <div className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-white px-4 py-1.5 text-xs font-medium text-slate-500 shadow-2xs">
+          <span>Powered by</span>
+          <span className="font-bold tracking-tight text-slate-800">Nivyorix AI</span>
+        </div>
+      </footer>
 
       {/* Mobile Fixed Bottom Navigation Bar (Compact 64px) */}
       <nav className="fixed bottom-0 left-0 right-0 z-40 h-16 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe lg:hidden">

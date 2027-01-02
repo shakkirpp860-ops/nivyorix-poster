@@ -1,4 +1,18 @@
-import type { GeneratedPoster, Language, PosterFormat, PosterPalette } from '../types';
+import type {
+  DynamicVisualSpec,
+  GeneratedPoster,
+  Language,
+  MockupId,
+  PosterFormat,
+  PosterPalette,
+  PriceTagInfo,
+  YouTubeCornerBadge,
+} from '../types';
+import {
+  drawMockupLabelOnCover,
+  renderDynamicVisualCanvas,
+  renderGiftBoxMockupCanvas,
+} from './canvasVisuals';
 
 export interface RenderPosterOptions {
   poster: GeneratedPoster;
@@ -6,6 +20,11 @@ export interface RenderPosterOptions {
   photoUrl: string | null;
   logoUrl: string | null;
   isPro: boolean;
+  mockupId?: MockupId | null;
+  dynamicVisual?: DynamicVisualSpec | null;
+  priceTag?: PriceTagInfo;
+  ytCornerBadge?: YouTubeCornerBadge;
+  ytSpotlightGlow?: boolean;
 }
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
@@ -540,9 +559,21 @@ function drawBadge(
   ctx.restore();
 }
 
-function drawFramedPhoto(
+interface VisualRenderPayload {
+  photoImg: HTMLImageElement | null;
+  mockupId: MockupId | null;
+  dynamicVisual: DynamicVisualSpec | null;
+  brandName: string;
+  productName: string;
+  displayFont: string;
+  bodyFont: string;
+  isRtl: boolean;
+  spotlightGlow?: boolean;
+}
+
+function drawSubjectVisual(
   ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
+  visual: VisualRenderPayload,
   x: number,
   y: number,
   w: number,
@@ -550,14 +581,55 @@ function drawFramedPhoto(
   frameStyle: string,
   p: PosterPalette
 ) {
+  const { photoImg, mockupId, dynamicVisual, brandName, productName, displayFont, bodyFont, isRtl, spotlightGlow } = visual;
+
   ctx.save();
+  // Optional YouTube Subject Spotlight Glow
+  if (spotlightGlow) {
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const halo = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.14, cx, cy, Math.max(w, h) * 0.78);
+    halo.addColorStop(0, rgba(p.accent, 0.72));
+    halo.addColorStop(0.55, rgba(p.accent, 0.25));
+    halo.addColorStop(1, rgba(p.accent, 0));
+    ctx.fillStyle = halo;
+    ctx.fillRect(cx - w, cy - h, w * 2, h * 2);
+  }
+
   ctx.shadowColor = 'rgba(0,0,0,0.3)';
   ctx.shadowBlur = 40;
   ctx.shadowOffsetY = 18;
 
+  const paintContent = (cx: number, cy: number, cw: number, ch: number) => {
+    if (photoImg) {
+      drawCoverImage(ctx, photoImg, cx, cy, cw, ch);
+      if (mockupId && mockupId !== 'gift-box') {
+        drawMockupLabelOnCover(
+          ctx,
+          mockupId,
+          photoImg.width,
+          photoImg.height,
+          cx,
+          cy,
+          cw,
+          ch,
+          brandName,
+          productName,
+          displayFont,
+          bodyFont,
+          isRtl
+        );
+      }
+    } else if (mockupId === 'gift-box') {
+      renderGiftBoxMockupCanvas(ctx, cx, cy, cw, ch, brandName, productName, p.accent, displayFont, bodyFont, isRtl);
+    } else if (dynamicVisual) {
+      renderDynamicVisualCanvas(ctx, cx, cy, cw, ch, dynamicVisual, brandName, productName, displayFont, bodyFont, isRtl);
+    }
+  };
+
   if (frameStyle === 'polaroid') {
     const pad = 20;
-    const bottomPad = 52;
+    const bottomPad = 48;
     roundRectPath(ctx, x, y, w, h, 18);
     ctx.fillStyle = '#FFFFFF';
     ctx.fill();
@@ -565,7 +637,7 @@ function drawFramedPhoto(
     ctx.save();
     roundRectPath(ctx, x + pad, y + pad, w - pad * 2, h - pad - bottomPad, 10);
     ctx.clip();
-    drawCoverImage(ctx, img, x + pad, y + pad, w - pad * 2, h - pad - bottomPad);
+    paintContent(x + pad, y + pad, w - pad * 2, h - pad - bottomPad);
     ctx.restore();
   } else if (frameStyle === 'circle-spotlight') {
     const size = Math.min(w, h);
@@ -580,7 +652,7 @@ function drawFramedPhoto(
     ctx.beginPath();
     ctx.arc(cx, cy, size / 2 - 10, 0, Math.PI * 2);
     ctx.clip();
-    drawCoverImage(ctx, img, cx - size / 2 + 10, cy - size / 2 + 10, size - 20, size - 20);
+    paintContent(cx - size / 2 + 10, cy - size / 2 + 10, size - 20, size - 20);
     ctx.restore();
     ctx.strokeStyle = rgba(p.primaryText, 0.3);
     ctx.lineWidth = 4;
@@ -595,27 +667,181 @@ function drawFramedPhoto(
     ctx.save();
     archPath(ctx, x + 8, y + 8, w - 16, h - 16);
     ctx.clip();
-    drawCoverImage(ctx, img, x + 8, y + 8, w - 16, h - 16);
+    paintContent(x + 8, y + 8, w - 16, h - 16);
     ctx.restore();
     ctx.strokeStyle = rgba(p.accent, 0.72);
     ctx.lineWidth = 5;
     archPath(ctx, x, y, w, h);
     ctx.stroke();
   } else {
-    roundRectPath(ctx, x, y, w, h, 36);
+    roundRectPath(ctx, x, y, w, h, 34);
     ctx.fillStyle = p.surfaceTint;
     ctx.fill();
     ctx.shadowColor = 'transparent';
     ctx.save();
-    roundRectPath(ctx, x, y, w, h, 36);
+    roundRectPath(ctx, x, y, w, h, 34);
     ctx.clip();
-    drawCoverImage(ctx, img, x, y, w, h);
+    paintContent(x, y, w, h);
     ctx.restore();
     ctx.strokeStyle = rgba(p.primaryText, 0.22);
     ctx.lineWidth = 3;
-    roundRectPath(ctx, x, y, w, h, 36);
+    roundRectPath(ctx, x, y, w, h, 34);
     ctx.stroke();
   }
+  ctx.restore();
+}
+
+function drawProminentBrandHeader(
+  ctx: CanvasRenderingContext2D,
+  brandName: string,
+  W: number,
+  y: number,
+  maxWidth: number,
+  p: PosterPalette,
+  displayFont: string,
+  isRtl: boolean,
+  align: 'center' | 'start' = 'center',
+  anchorX?: number,
+  maxSize = 54
+) {
+  const brand = brandName.trim();
+  if (!brand) return 0;
+  ctx.save();
+  ctx.direction = isRtl ? 'rtl' : 'ltr';
+  ctx.textBaseline = 'top';
+  ctx.textAlign = align === 'center' ? 'center' : isRtl ? 'right' : 'left';
+  const x = anchorX ?? W / 2;
+
+  let fontSize = maxSize;
+  const text = brand.toUpperCase();
+  while (fontSize > 26) {
+    ctx.font = `800 ${fontSize}px ${displayFont}`;
+    if (ctx.measureText(text).width <= maxWidth) break;
+    fontSize -= 2;
+  }
+
+  ctx.fillStyle = p.primaryText;
+  ctx.font = `800 ${fontSize}px ${displayFont}`;
+  ctx.fillText(text, x, y, maxWidth);
+
+  // Subtle accent underline rule for editorial prominence
+  const measuredW = Math.min(maxWidth, ctx.measureText(text).width);
+  const lineW = Math.min(180, Math.max(72, measuredW * 0.42));
+  ctx.fillStyle = p.accent;
+  const lineX =
+    align === 'center' ? x - lineW / 2 : isRtl ? x - lineW : x;
+  roundRectPath(ctx, lineX, y + fontSize + 10, lineW, 5, 3);
+  ctx.fill();
+
+  ctx.restore();
+  return fontSize + 28;
+}
+
+function drawPriceTagBadge(
+  ctx: CanvasRenderingContext2D,
+  priceTag: PriceTagInfo | undefined,
+  x: number,
+  y: number,
+  p: PosterPalette,
+  displayFont: string,
+  bodyFont: string,
+  align: 'center' | 'start' = 'center',
+  isRtl = false
+) {
+  if (!priceTag?.enabled) return 0;
+  const offer = priceTag.offerPrice.trim();
+  const old = priceTag.oldPrice.trim();
+  if (!offer && !old) return 0;
+
+  ctx.save();
+  ctx.direction = 'ltr';
+  const offerText = offer ? `${priceTag.currency} ${offer}` : '';
+  const oldText = old ? `${priceTag.currency} ${old}` : '';
+
+  ctx.font = `800 32px ${displayFont}`;
+  const offerW = offerText ? ctx.measureText(offerText).width : 0;
+  ctx.font = `600 22px ${bodyFont}`;
+  const oldW = oldText ? ctx.measureText(oldText).width : 0;
+
+  const gap = oldW > 0 && offerW > 0 ? 18 : 0;
+  const padX = 28;
+  const bh = 62;
+  const bw = Math.min(520, offerW + oldW + gap + padX * 2);
+
+  const bx =
+    align === 'center' ? x - bw / 2 : isRtl ? x - bw : x;
+  const by = y;
+
+  ctx.shadowColor = 'rgba(0,0,0,0.28)';
+  ctx.shadowBlur = 20;
+  ctx.shadowOffsetY = 8;
+  roundRectPath(ctx, bx, by, bw, bh, 14);
+  ctx.fillStyle = p.accent;
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = rgba(p.accentText, 0.35);
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  let curX = bx + padX;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const midY = by + bh / 2 + 1;
+
+  if (oldText) {
+    ctx.font = `600 22px ${bodyFont}`;
+    ctx.fillStyle = rgba(p.accentText, 0.72);
+    ctx.fillText(oldText, curX, midY);
+    const mw = ctx.measureText(oldText).width;
+    ctx.strokeStyle = rgba(p.accentText, 0.9);
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(curX - 3, midY);
+    ctx.lineTo(curX + mw + 3, midY);
+    ctx.stroke();
+    curX += mw + gap;
+  }
+
+  if (offerText) {
+    ctx.font = `800 32px ${displayFont}`;
+    ctx.fillStyle = p.accentText;
+    ctx.fillText(offerText, curX, midY);
+  }
+
+  ctx.restore();
+  return bh + 18;
+}
+
+function drawYouTubeCornerBadge(
+  ctx: CanvasRenderingContext2D,
+  badge: YouTubeCornerBadge | undefined,
+  W: number,
+  isRtl: boolean,
+  displayFont: string
+) {
+  if (!badge) return;
+  ctx.save();
+  ctx.direction = 'ltr';
+  ctx.font = `800 24px ${displayFont}`;
+  const tw = ctx.measureText(badge).width;
+  const padX = 24;
+  const bw = tw + padX * 2;
+  const bh = 48;
+  const bx = isRtl ? 42 : W - 42 - bw;
+  const by = 32;
+
+  ctx.shadowColor = 'rgba(0,0,0,0.42)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  roundRectPath(ctx, bx, by, bw, bh, 12);
+  ctx.fillStyle = badge === 'LIVE' ? '#DC2626' : badge === '100% FREE' ? '#059669' : '#FACC15';
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+
+  ctx.fillStyle = badge === 'NEW' || badge === 'MUST WATCH' || badge === 'EPISODE' ? '#0F172A' : '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badge, bx + bw / 2, by + bh / 2 + 1);
   ctx.restore();
 }
 
@@ -659,8 +885,8 @@ function drawLogoMark(
   isRtl: boolean
 ) {
   ctx.save();
-  const boxSize = 86;
-  const x = isRtl ? W - 64 - boxSize : 64;
+  const boxSize = 84;
+  const x = isRtl ? W - 60 - boxSize : 60;
   const y = topMargin;
   ctx.shadowColor = 'rgba(0,0,0,0.22)';
   ctx.shadowBlur = 18;
@@ -693,18 +919,17 @@ function drawFooter(
   const hasShop = shopName.trim().length > 0;
   const hasPhone = phone.trim().length > 0;
   const hasLocation = location.trim().length > 0;
-  const footerY = H - (isPro ? 118 : 138);
+  const footerY = H - (isPro ? 114 : 134);
 
   ctx.save();
   ctx.direction = isRtl ? 'rtl' : 'ltr';
 
-  // CTA button pill
   if (ctaText) {
     ctx.font = `700 28px ${bodyFont}`;
     const cw = Math.min(460, ctx.measureText(ctaText).width + 88);
-    const ch = 64;
+    const ch = 62;
     const cx = W / 2 - cw / 2;
-    const cy = footerY - 82;
+    const cy = footerY - 80;
     roundRectPath(ctx, cx, cy, cw, ch, 999);
     ctx.fillStyle = p.accent;
     ctx.fill();
@@ -714,10 +939,9 @@ function drawFooter(
     ctx.fillText(ctaText, W / 2, cy + ch / 2 + 1);
   }
 
-  // Shop / Location / Phone bar
   if (hasShop || hasPhone || hasLocation) {
     ctx.fillStyle = luminance(p.bgMid) > 0.5 ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.12)';
-    roundRectPath(ctx, 64, footerY, W - 128, 74, 20);
+    roundRectPath(ctx, 64, footerY, W - 128, 72, 20);
     ctx.fill();
 
     ctx.fillStyle = p.primaryText;
@@ -730,17 +954,16 @@ function drawFooter(
     ].filter(Boolean);
     const barText = pieces.join('   ·   ');
     ctx.font = `700 ${pieces.length === 3 ? 23 : 26}px ${bodyFont}`;
-    ctx.fillText(barText, W / 2, footerY + 38, W - 168);
+    ctx.fillText(barText, W / 2, footerY + 37, W - 168);
   }
 
-  // Subtle watermark ONLY for free tier
   if (!isPro) {
     ctx.direction = 'ltr';
     ctx.font = `600 18px "Plus Jakarta Sans", sans-serif`;
     ctx.fillStyle = rgba(p.primaryText, 0.55);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('Created with AI Poster Studio', W / 2, H - 34);
+    ctx.fillText('Created with AI Poster Studio', W / 2, H - 32);
   }
 
   ctx.restore();
@@ -750,7 +973,18 @@ export async function renderPosterToCanvas(
   canvas: HTMLCanvasElement,
   options: RenderPosterOptions
 ): Promise<void> {
-  const { poster, format, photoUrl, logoUrl, isPro } = options;
+  const {
+    poster,
+    format,
+    photoUrl,
+    logoUrl,
+    isPro,
+    mockupId = poster.mockupId ?? null,
+    dynamicVisual = poster.dynamicVisual ?? null,
+    priceTag = poster.priceTag,
+    ytCornerBadge,
+    ytSpotlightGlow = false,
+  } = options;
   const isYoutube = format === 'youtube';
   const isStory = format === 'story';
   const W = isYoutube ? 1280 : 1080;
@@ -785,11 +1019,26 @@ export async function renderPosterToCanvas(
     isPro && logoUrl ? loadImage(logoUrl) : Promise.resolve(null),
   ]);
 
+  const hasVisual = Boolean(photoImg || mockupId === 'gift-box' || dynamicVisual);
+  const visualPayload: VisualRenderPayload = {
+    photoImg,
+    mockupId,
+    dynamicVisual,
+    brandName: poster.shopName || '',
+    productName: poster.productName || '',
+    displayFont,
+    bodyFont,
+    isRtl,
+    spotlightGlow: isYoutube && ytSpotlightGlow,
+  };
+
   // 1. Base Background
   drawBackground(ctx, W, H, poster.design.backgroundType, p);
 
-  // Full-bleed overlay photo mode
-  const useFullBleed = Boolean(photoImg && poster.design.frameStyle === 'full-bleed-overlay');
+  // Full-bleed overlay photo mode (only for uploaded real photos, not mockups with labels)
+  const useFullBleed = Boolean(
+    photoImg && !mockupId && poster.design.frameStyle === 'full-bleed-overlay'
+  );
   if (useFullBleed && photoImg) {
     ctx.save();
     drawCoverImage(ctx, photoImg, 0, 0, W, H);
@@ -815,24 +1064,23 @@ export async function renderPosterToCanvas(
 
   // 3. Optional Custom Pro Shop Logo
   if (logoImg) {
-    drawLogoMark(ctx, logoImg, W, isStory ? 84 : isYoutube ? 38 : 56, isRtl);
+    drawLogoMark(ctx, logoImg, W, isStory ? 84 : isYoutube ? 38 : 52, isRtl);
   }
 
   ctx.direction = isRtl ? 'rtl' : 'ltr';
 
   // Dedicated 1280x720 High-CTR YouTube Thumbnail Layout
   if (isYoutube) {
-    const logoOffsetY = logoImg ? 78 : 0;
+    const logoOffsetY = logoImg ? 76 : 0;
 
-    if (photoImg && !useFullBleed) {
-      // Bold 16:9 side-by-side split
+    if (hasVisual && !useFullBleed) {
       const textX = isRtl ? W - 76 : 76;
-      const photoW = 472;
-      const photoH = 516;
+      const photoW = 468;
+      const photoH = 500;
       const photoX = isRtl ? 64 : W - 64 - photoW;
-      const photoY = 102;
+      const photoY = 114;
 
-      drawFramedPhoto(ctx, photoImg, photoX, photoY, photoW, photoH, poster.design.frameStyle, p);
+      drawSubjectVisual(ctx, visualPayload, photoX, photoY, photoW, photoH, poster.design.frameStyle, p);
       drawBadge(
         ctx,
         poster.poster.badgeText,
@@ -844,108 +1092,151 @@ export async function renderPosterToCanvas(
         isRtl
       );
 
+      let cy = Math.max(66, 48 + logoOffsetY);
+      if (poster.shopName.trim()) {
+        cy += drawProminentBrandHeader(
+          ctx,
+          poster.shopName,
+          W,
+          cy,
+          600,
+          p,
+          displayFont,
+          isRtl,
+          'start',
+          textX,
+          44
+        );
+      }
+
       ctx.textAlign = isRtl ? 'right' : 'left';
       ctx.textBaseline = 'top';
-      let cy = Math.max(118, 88 + logoOffsetY);
-
       ctx.fillStyle = p.accent;
-      ctx.font = `800 24px ${bodyFont}`;
+      ctx.font = `800 22px ${bodyFont}`;
       ctx.fillText(poster.poster.kicker.toUpperCase(), textX, cy, 620);
-      cy += 46;
+      cy += 40;
 
       ctx.fillStyle = p.primaryText;
-      const headSize = isIndic ? 62 : isRtl ? 74 : 82;
+      const headSize = isIndic ? 58 : isRtl ? 68 : 74;
       ctx.font = `800 ${headSize}px ${displayFont}`;
       const hLines = wrapTextLines(ctx, poster.poster.headline, 620, 3);
       hLines.forEach((line) => {
         ctx.fillText(line, textX, cy);
-        cy += headSize * 1.1;
+        cy += headSize * 1.08;
       });
 
-      cy += 16;
-      ctx.fillStyle = p.accent;
-      roundRectPath(ctx, isRtl ? textX - 112 : textX, cy, 112, 10, 5);
-      ctx.fill();
-      cy += 34;
+      cy += 14;
+      const priceH = drawPriceTagBadge(ctx, priceTag, textX, cy, p, displayFont, bodyFont, 'start', isRtl);
+      if (priceH > 0) {
+        cy += priceH;
+      } else {
+        ctx.fillStyle = p.accent;
+        roundRectPath(ctx, isRtl ? textX - 112 : textX, cy, 112, 8, 4);
+        ctx.fill();
+        cy += 26;
+      }
 
       ctx.fillStyle = p.secondaryText;
-      ctx.font = `600 29px ${bodyFont}`;
-      const sLines = wrapTextLines(ctx, poster.poster.subheadline, 610, 2);
+      ctx.font = `600 26px ${bodyFont}`;
+      const sLines = wrapTextLines(ctx, poster.poster.subheadline, 600, 2);
       sLines.forEach((line) => {
         ctx.fillText(line, textX, cy);
-        cy += 40;
+        cy += 36;
       });
 
-      // Quiet channel/shop footer inside text column
-      const meta = [poster.shopName.trim(), (poster.location || '').trim(), poster.phone.trim()]
+      const meta = [(poster.location || '').trim(), poster.phone.trim()]
         .filter(Boolean)
         .join('  ·  ');
       if (meta) {
         ctx.fillStyle = rgba(p.primaryText, 0.85);
-        ctx.font = `700 21px ${bodyFont}`;
+        ctx.font = `700 20px ${bodyFont}`;
         ctx.textBaseline = 'bottom';
-        ctx.fillText(meta, textX, H - 50, 610);
+        ctx.fillText(meta, textX, H - 44, 600);
       }
     } else {
-      // Full-bleed OR Typographic 1280x720 Hero Thumbnail
       if (!useFullBleed) {
         drawNoPhotoArtCard(ctx, W, 90, H - 90, p);
       }
-      ctx.textAlign = useFullBleed ? (isRtl ? 'right' : 'left') : 'center';
+      const align = useFullBleed ? 'start' : 'center';
       const anchorX = useFullBleed ? (isRtl ? W - 88 : 88) : W / 2;
+      ctx.textAlign = useFullBleed ? (isRtl ? 'right' : 'left') : 'center';
       ctx.textBaseline = 'top';
+
+      let cy = useFullBleed ? Math.max(76, 56 + logoOffsetY) : 76;
+      if (poster.shopName.trim()) {
+        cy += drawProminentBrandHeader(
+          ctx,
+          poster.shopName,
+          W,
+          cy,
+          useFullBleed ? 760 : 940,
+          p,
+          displayFont,
+          isRtl,
+          align,
+          anchorX,
+          50
+        );
+      }
 
       drawBadge(
         ctx,
         poster.poster.badgeText,
         useFullBleed ? (isRtl ? anchorX - 110 : anchorX + 110) : W / 2,
-        useFullBleed ? Math.max(122, 92 + logoOffsetY) : 138,
+        cy + 26,
         poster.design.badgeStyle,
         p,
         displayFont,
         isRtl
       );
+      cy += 78;
 
-      let cy = useFullBleed ? Math.max(204, 174 + logoOffsetY) : 216;
       ctx.fillStyle = p.accent;
-      ctx.font = `800 26px ${bodyFont}`;
+      ctx.font = `800 24px ${bodyFont}`;
       ctx.fillText(poster.poster.kicker.toUpperCase(), anchorX, cy, useFullBleed ? 760 : 960);
-      cy += 48;
+      cy += 42;
 
       ctx.fillStyle = p.primaryText;
-      const headSize = isIndic ? 68 : isRtl ? 84 : 94;
+      const headSize = isIndic ? 64 : isRtl ? 78 : 86;
       ctx.font = `800 ${headSize}px ${displayFont}`;
       const hLines = wrapTextLines(ctx, poster.poster.headline, useFullBleed ? 820 : 980, 2);
       hLines.forEach((line) => {
         ctx.fillText(line, anchorX, cy);
-        cy += headSize * 1.1;
+        cy += headSize * 1.08;
       });
 
-      cy += 18;
-      ctx.fillStyle = p.accent;
-      const barX = useFullBleed ? (isRtl ? anchorX - 120 : anchorX) : W / 2 - 64;
-      roundRectPath(ctx, barX, cy, 128, 10, 5);
-      ctx.fill();
-      cy += 36;
+      cy += 16;
+      const priceH = drawPriceTagBadge(ctx, priceTag, anchorX, cy, p, displayFont, bodyFont, align, isRtl);
+      if (priceH > 0) {
+        cy += priceH;
+      } else {
+        ctx.fillStyle = p.accent;
+        const barX = useFullBleed ? (isRtl ? anchorX - 120 : anchorX) : W / 2 - 64;
+        roundRectPath(ctx, barX, cy, 128, 9, 5);
+        ctx.fill();
+        cy += 28;
+      }
 
       ctx.fillStyle = p.secondaryText;
-      ctx.font = `600 32px ${bodyFont}`;
+      ctx.font = `600 28px ${bodyFont}`;
       const sLines = wrapTextLines(ctx, poster.poster.subheadline, useFullBleed ? 780 : 900, 2);
       sLines.forEach((line) => {
         ctx.fillText(line, anchorX, cy);
-        cy += 42;
+        cy += 38;
       });
 
-      const meta = [poster.shopName.trim(), (poster.location || '').trim(), poster.phone.trim()]
+      const meta = [(poster.location || '').trim(), poster.phone.trim()]
         .filter(Boolean)
         .join('  ·  ');
       if (meta) {
         ctx.fillStyle = rgba(p.primaryText, 0.85);
-        ctx.font = `700 21px ${bodyFont}`;
+        ctx.font = `700 20px ${bodyFont}`;
         ctx.textBaseline = 'bottom';
-        ctx.fillText(meta, anchorX, H - 48, 860);
+        ctx.fillText(meta, anchorX, H - 44, 860);
       }
     }
+
+    drawYouTubeCornerBadge(ctx, ytCornerBadge, W, isRtl, displayFont);
 
     if (!isPro) {
       ctx.save();
@@ -954,34 +1245,52 @@ export async function renderPosterToCanvas(
       ctx.fillStyle = rgba(p.primaryText, 0.55);
       ctx.textAlign = 'right';
       ctx.textBaseline = 'bottom';
-      ctx.fillText('Created with AI Poster Studio', W - 40, H - 22);
+      ctx.fillText('Created with AI Poster Studio', W - 40, H - 20);
       ctx.restore();
     }
     return;
   }
 
   const isSplit = Boolean(
-    photoImg &&
+    hasVisual &&
       !useFullBleed &&
       !isStory &&
       (poster.design.layoutStyle === 'editorial-split' ||
         poster.design.layoutStyle === 'diagonal-energy')
   );
 
-  if (isSplit && photoImg) {
-    // 2-column magazine split for 1080x1080
-    const textX = isRtl ? W - 80 : 80;
-    const photoX = isRtl ? 74 : W - 490;
-    const photoW = 416;
-    const photoH = 540;
-    const photoY = 180;
+  // Prominent Top Brand / Shop Name Banner on Post & Story
+  const topBrandStartY = isStory ? 96 : 56;
+  const topBrandH = poster.shopName.trim()
+    ? drawProminentBrandHeader(
+        ctx,
+        poster.shopName,
+        W,
+        topBrandStartY,
+        logoImg ? W - 300 : W - 140,
+        p,
+        displayFont,
+        isRtl,
+        'center',
+        W / 2,
+        isStory ? 62 : 50
+      )
+    : 0;
 
-    drawFramedPhoto(ctx, photoImg, photoX, photoY, photoW, photoH, poster.design.frameStyle, p);
+  if (isSplit && hasVisual) {
+    // 2-column magazine split for 1080x1080
+    const textX = isRtl ? W - 76 : 76;
+    const photoX = isRtl ? 70 : W - 486;
+    const photoW = 416;
+    const photoH = 510;
+    const photoY = Math.max(176, topBrandStartY + topBrandH + 28);
+
+    drawSubjectVisual(ctx, visualPayload, photoX, photoY, photoW, photoH, poster.design.frameStyle, p);
     drawBadge(
       ctx,
       poster.poster.badgeText,
       isRtl ? photoX + photoW - 36 : photoX + 36,
-      photoY + 36,
+      photoY + 34,
       poster.design.badgeStyle,
       p,
       displayFont,
@@ -990,142 +1299,144 @@ export async function renderPosterToCanvas(
 
     ctx.textAlign = isRtl ? 'right' : 'left';
     ctx.textBaseline = 'top';
-    let cy = 220;
+    let cy = photoY + 28;
 
-    // Kicker
     ctx.fillStyle = p.accent;
-    ctx.font = `700 24px ${bodyFont}`;
+    ctx.font = `700 22px ${bodyFont}`;
     ctx.fillText(poster.poster.kicker.toUpperCase(), textX, cy, 460);
-    cy += 52;
+    cy += 44;
 
-    // Headline
     ctx.fillStyle = p.primaryText;
-    const headSize = isRtl ? 70 : isIndic ? 56 : 74;
+    const headSize = isRtl ? 64 : isIndic ? 50 : 66;
     ctx.font = `800 ${headSize}px ${displayFont}`;
-    const hLines = wrapTextLines(ctx, poster.poster.headline, 465, 4);
+    const hLines = wrapTextLines(ctx, poster.poster.headline, 465, 3);
     hLines.forEach((line) => {
       ctx.fillText(line, textX, cy);
-      cy += headSize * 1.12;
+      cy += headSize * 1.1;
     });
 
-    // Accent bar
     cy += 14;
-    ctx.fillStyle = p.accent;
-    roundRectPath(ctx, isRtl ? textX - 96 : textX, cy, 96, 8, 4);
-    ctx.fill();
-    cy += 34;
+    const priceH = drawPriceTagBadge(ctx, priceTag, textX, cy, p, displayFont, bodyFont, 'start', isRtl);
+    if (priceH > 0) {
+      cy += priceH;
+    } else {
+      ctx.fillStyle = p.accent;
+      roundRectPath(ctx, isRtl ? textX - 96 : textX, cy, 96, 8, 4);
+      ctx.fill();
+      cy += 28;
+    }
 
-    // Subheadline
     ctx.fillStyle = p.secondaryText;
-    ctx.font = `500 30px ${bodyFont}`;
+    ctx.font = `500 27px ${bodyFont}`;
     const sLines = wrapTextLines(ctx, poster.poster.subheadline, 455, 3);
     sLines.forEach((line) => {
       ctx.fillText(line, textX, cy);
-      cy += 42;
+      cy += 38;
     });
-  } else if (photoImg && !useFullBleed) {
+  } else if (hasVisual && !useFullBleed) {
     // Centered hero showcase (Post & Story)
-    const topStart = isStory ? 190 : 82;
+    const kickerY = Math.max(isStory ? 210 : 122, topBrandStartY + topBrandH + 14);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
 
-    // Kicker
     ctx.fillStyle = p.accent;
-    ctx.font = `700 ${isStory ? 28 : 23}px ${bodyFont}`;
-    ctx.fillText(poster.poster.kicker.toUpperCase(), W / 2, topStart, W - 180);
+    ctx.font = `700 ${isStory ? 26 : 21}px ${bodyFont}`;
+    ctx.fillText(poster.poster.kicker.toUpperCase(), W / 2, kickerY, W - 180);
 
-    // Photo frame
-    const frameW = isStory ? 740 : 480;
-    const frameH = isStory ? 740 : 390;
+    const frameW = isStory ? 720 : 476;
+    const frameH = isStory ? 720 : 392;
     const frameX = (W - frameW) / 2;
-    const frameY = isStory ? 270 : 138;
-    drawFramedPhoto(ctx, photoImg, frameX, frameY, frameW, frameH, poster.design.frameStyle, p);
+    const frameY = kickerY + (isStory ? 56 : 36);
+    drawSubjectVisual(ctx, visualPayload, frameX, frameY, frameW, frameH, poster.design.frameStyle, p);
 
-    // Offer badge tucked dynamically over photo corner
     drawBadge(
       ctx,
       poster.poster.badgeText,
       isRtl ? frameX + 44 : frameX + frameW - 44,
-      frameY + 46,
+      frameY + 42,
       poster.design.badgeStyle,
       p,
       displayFont,
       isRtl
     );
 
-    // Headline below photo
-    let cy = frameY + frameH + (isStory ? 78 : 42);
+    let cy = frameY + frameH + (isStory ? 60 : 28);
     ctx.fillStyle = p.primaryText;
-    const headSize = isStory ? (isIndic ? 66 : 84) : isIndic ? 50 : 66;
+    const headSize = isStory ? (isIndic ? 62 : 76) : isIndic ? 46 : 58;
     ctx.font = `800 ${headSize}px ${displayFont}`;
     const hLines = wrapTextLines(ctx, poster.poster.headline, W - 140, isStory ? 3 : 2);
     hLines.forEach((line) => {
       ctx.fillText(line, W / 2, cy);
-      cy += headSize * 1.14;
+      cy += headSize * 1.1;
     });
 
-    cy += isStory ? 26 : 12;
+    cy += isStory ? 18 : 10;
+    const priceH = drawPriceTagBadge(ctx, priceTag, W / 2, cy, p, displayFont, bodyFont, 'center', isRtl);
+    if (priceH > 0) {
+      cy += priceH;
+    }
+
     ctx.fillStyle = p.secondaryText;
-    ctx.font = `500 ${isStory ? 34 : 28}px ${bodyFont}`;
+    ctx.font = `500 ${isStory ? 32 : 24}px ${bodyFont}`;
     const sLines = wrapTextLines(ctx, poster.poster.subheadline, W - 180, 2);
     sLines.forEach((line) => {
       ctx.fillText(line, W / 2, cy);
-      cy += isStory ? 46 : 36;
+      cy += isStory ? 44 : 32;
     });
   } else {
     // Typographic hero poster (No photo OR full-bleed photo scrim)
-    const centerTop = isStory ? 320 : 145;
+    const centerTop = Math.max(isStory ? 320 : 165, topBrandStartY + topBrandH + 28);
     if (!useFullBleed) {
-      drawNoPhotoArtCard(ctx, W, centerTop - 30, H - (isStory ? 420 : 280), p);
+      drawNoPhotoArtCard(ctx, W, centerTop - 24, H - (isStory ? 420 : 280), p);
     }
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
 
-    // Badge above headline
     drawBadge(
       ctx,
       poster.poster.badgeText,
       W / 2,
-      centerTop + 40,
+      centerTop + 36,
       poster.design.badgeStyle,
       p,
       displayFont,
       isRtl
     );
 
-    let cy = centerTop + (isStory ? 160 : 130);
+    let cy = centerTop + (isStory ? 150 : 118);
 
-    // Kicker
     ctx.fillStyle = p.accent;
-    ctx.font = `700 ${isStory ? 30 : 26}px ${bodyFont}`;
+    ctx.font = `700 ${isStory ? 28 : 24}px ${bodyFont}`;
     ctx.fillText(poster.poster.kicker.toUpperCase(), W / 2, cy, W - 160);
-    cy += isStory ? 74 : 58;
+    cy += isStory ? 66 : 50;
 
-    // Monumental Headline
     ctx.fillStyle = p.primaryText;
-    const headSize = isStory ? (isIndic ? 78 : 108) : isIndic ? 64 : 92;
+    const headSize = isStory ? (isIndic ? 74 : 100) : isIndic ? 58 : 82;
     ctx.font = `800 ${headSize}px ${displayFont}`;
     const hLines = wrapTextLines(ctx, poster.poster.headline, W - 150, 4);
     hLines.forEach((line) => {
       ctx.fillText(line, W / 2, cy);
-      cy += headSize * 1.12;
+      cy += headSize * 1.1;
     });
 
-    // Accent bar
-    cy += 22;
-    ctx.fillStyle = p.accent;
-    roundRectPath(ctx, W / 2 - 64, cy, 128, 10, 5);
-    ctx.fill();
-    cy += 44;
+    cy += 18;
+    const priceH = drawPriceTagBadge(ctx, priceTag, W / 2, cy, p, displayFont, bodyFont, 'center', isRtl);
+    if (priceH > 0) {
+      cy += priceH;
+    } else {
+      ctx.fillStyle = p.accent;
+      roundRectPath(ctx, W / 2 - 64, cy, 128, 10, 5);
+      ctx.fill();
+      cy += 38;
+    }
 
-    // Subheadline
     ctx.fillStyle = p.secondaryText;
-    ctx.font = `500 ${isStory ? 38 : 34}px ${bodyFont}`;
+    ctx.font = `500 ${isStory ? 36 : 30}px ${bodyFont}`;
     const sLines = wrapTextLines(ctx, poster.poster.subheadline, W - 190, 3);
     sLines.forEach((line) => {
       ctx.fillText(line, W / 2, cy);
-      cy += isStory ? 54 : 46;
+      cy += isStory ? 50 : 42;
     });
   }
 

@@ -15,6 +15,10 @@ export interface ShopProfile {
   brandColor: string;
   useBrandColor: boolean;
   logoDataUrl: string | null;
+  businessType: string;
+  customBusinessName: string;
+  productName: string;
+  currency: 'BHD' | 'AED' | 'SAR' | 'QAR' | 'OMR' | 'KWD' | 'INR' | 'USD';
 }
 
 export function getTodayKey(): string {
@@ -147,19 +151,24 @@ export function saveStoredLicense(info: LicenseInfo | null): void {
   }
 }
 
+const VALID_CURRENCIES = ['BHD', 'AED', 'SAR', 'QAR', 'OMR', 'KWD', 'INR', 'USD'] as const;
+
 export function loadShopProfile(): ShopProfile {
+  const defaults: ShopProfile = {
+    shopName: '',
+    phone: '',
+    location: '',
+    brandColor: '#E11D48',
+    useBrandColor: false,
+    logoDataUrl: null,
+    businessType: 'perfume-oud',
+    customBusinessName: '',
+    productName: '',
+    currency: 'BHD',
+  };
   try {
     const raw = localStorage.getItem(KEYS.shopProfile);
-    if (!raw) {
-      return {
-        shopName: '',
-        phone: '',
-        location: '',
-        brandColor: '#E11D48',
-        useBrandColor: false,
-        logoDataUrl: null,
-      };
-    }
+    if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<ShopProfile>;
     return {
       shopName: typeof parsed.shopName === 'string' ? parsed.shopName : '',
@@ -171,16 +180,17 @@ export function loadShopProfile(): ShopProfile {
           : '#E11D48',
       useBrandColor: Boolean(parsed.useBrandColor),
       logoDataUrl: typeof parsed.logoDataUrl === 'string' ? parsed.logoDataUrl : null,
+      businessType: typeof parsed.businessType === 'string' ? parsed.businessType : 'perfume-oud',
+      customBusinessName:
+        typeof parsed.customBusinessName === 'string' ? parsed.customBusinessName : '',
+      productName: typeof parsed.productName === 'string' ? parsed.productName : '',
+      currency:
+        parsed.currency && (VALID_CURRENCIES as readonly string[]).includes(parsed.currency)
+          ? parsed.currency
+          : 'BHD',
     };
   } catch {
-    return {
-      shopName: '',
-      phone: '',
-      location: '',
-      brandColor: '#E11D48',
-      useBrandColor: false,
-      logoDataUrl: null,
-    };
+    return defaults;
   }
 }
 
